@@ -20,7 +20,7 @@ RAW: pathlib.Path = DATA / "raw"
 DB_DIR: pathlib.Path = ROOT / "db"
 CONFIG: Dict[str, Any] = json.loads((ROOT / "config" / "sources.json").read_text(encoding="utf-8"))
 LOADER_LOGIN: str = "phdrg_loader"
-MAGIC: Dict[str, bytes] = {"pdf": b"%PDF", "xlsx": b"PK\x03\x04"}
+MAGIC: Dict[str, bytes] = {"pdf": b"%PDF", "xlsx": b"PK\x03\x04", "csv": b"Mdc,"}
 
 
 def log(message: str) -> None:

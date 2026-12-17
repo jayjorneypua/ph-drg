@@ -4,6 +4,7 @@
 -- Purpose:  One row per source file used by a rule version: name, URL, sha256, size, publish month.
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the table.
+-- 2026-12-17  Jay Jorney Pua          Added source key flow_rules.
 --=====================================================================================================
 IF OBJECT_ID('annex.SourceFile') IS NULL
 CREATE TABLE annex.SourceFile (
@@ -16,8 +17,16 @@ CREATE TABLE annex.SourceFile (
   , PublishedDate       DATE                            NULL
   , CONSTRAINT PK_SourceFile              PRIMARY KEY CLUSTERED (ID_RuleVersion, SourceKey)
   , CONSTRAINT FK_SourceFile_RuleVersion  FOREIGN KEY (ID_RuleVersion) REFERENCES pipeline.RuleVersion (ID)
-  , CONSTRAINT CK_SourceFile_SourceKey    CHECK (SourceKey IN ('annex_b', 'annex_c', 'manual'))
+  , CONSTRAINT CK_SourceFile_SourceKey    CHECK (SourceKey IN ('annex_b', 'annex_c', 'manual', 'flow_rules'))
 )
+GO
+
+-- databases deployed before flow_rules existed
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_SourceFile_SourceKey' AND definition NOT LIKE '%flow_rules%')
+    ALTER TABLE annex.SourceFile DROP CONSTRAINT CK_SourceFile_SourceKey
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_SourceFile_SourceKey')
+    ALTER TABLE annex.SourceFile ADD CONSTRAINT CK_SourceFile_SourceKey CHECK (SourceKey IN ('annex_b', 'annex_c', 'manual', 'flow_rules'))
 GO
 
 --=====================================================================================================
@@ -318,3 +327,27 @@ CREATE TABLE annex.C_Combi (
 )
 GO
 
+
+--=====================================================================================================
+--                                            annex FlowRule
+--=====================================================================================================
+-- Purpose:  data\flow_rules.csv: the Annex B flowcharts (published only as pictures) typed in once, one
+--           row per branch. Raw text, exactly as in the file.
+-- History:
+-- 2026-12-17  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('annex.FlowRule') IS NULL
+CREATE TABLE annex.FlowRule (
+    ID_RuleVersion      INT                             NOT NULL
+  , RowNum              INT                             NOT NULL
+  , Mdc                 VARCHAR(50)                     NULL
+  , Seq                 VARCHAR(50)                     NULL
+  , Section             VARCHAR(50)                     NULL
+  , Conditions          NVARCHAR(1000)                  NULL
+  , ResultType          VARCHAR(50)                     NULL
+  , Result              VARCHAR(50)                     NULL
+  , SourcePage          VARCHAR(50)                     NULL
+  , Note                NVARCHAR(1000)                  NULL
+  , CONSTRAINT PK_FlowRule              PRIMARY KEY CLUSTERED (ID_RuleVersion, RowNum)
+)
+GO

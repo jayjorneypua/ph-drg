@@ -32,7 +32,7 @@ def get(url, timeout=60, tries=3):
 
 def crawl():
     """Breadth-first over allowed pages; returns {source_key: set(urls)}."""
-    rules = {k: re.compile(v["pattern"]) for k, v in CONFIG["files"].items()}
+    rules = {k: re.compile(v["pattern"]) for k, v in CONFIG["files"].items() if not v.get("local")}  # local = ours, not on PhilHealth's site
     found = {k: set() for k in rules}
     seen, queue, warnings = set(), [(s, 0) for s in CONFIG["seeds"]], []
     while queue and len(seen) < CONFIG["max_pages"]:

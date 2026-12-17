@@ -261,6 +261,126 @@ CREATE TABLE drg.ErrorCode (
 )
 GO
 
+--=====================================================================================================
+--                                           drg ConditionType
+--=====================================================================================================
+-- Purpose:  The condition types a flowchart rule may use: the contract between data\flow_rules.csv and
+--           the grouper engine, which implements exactly these. Not PhilHealth data, so not versioned.
+--           ArgKind: None (flag), Number (operator + number), Codes (= code list split by |),
+--           CountCodes (= code list, then operator + number, e.g. ProcAxCount=8PCX|8PDX>1).
+--           CodeSource: where every code must exist (checked by test.spRuleVersion_Check).
+--           SourceMissing: needs a table PhilHealth does not publish (OR procedure level, trauma
+--           procedure site), so rules using it are open: the grouper warns instead of guessing.
+-- History:
+-- 2026-12-17  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('drg.ConditionType') IS NULL
+CREATE TABLE drg.ConditionType (
+    ConditionType       VARCHAR(30)                     NOT NULL
+  , ArgKind             VARCHAR(10)                     NOT NULL
+  , CodeSource          VARCHAR(10)                     NULL
+  , SourceMissing       BIT                             NOT NULL
+  , Description         NVARCHAR(200)                   NOT NULL
+  , CONSTRAINT PK_ConditionType         PRIMARY KEY CLUSTERED (ConditionType)
+  , CONSTRAINT CK_ConditionType_ArgKind CHECK (ArgKind IN ('None', 'Number', 'Codes', 'CountCodes'))
+  , CONSTRAINT CK_ConditionType_CodeSource CHECK (CodeSource IN ('DxPdc', 'DxAx', 'ProcPdc', 'ProcAx'))
+)
+GO
+
+MERGE drg.ConditionType AS t
+USING (VALUES
+    ('LosHours', 'Number', NULL, 0, N'length of stay in hours')
+  , ('LosDays', 'Number', NULL, 0, N'length of stay in days')
+  , ('Age', 'Number', NULL, 0, N'age in years')
+  , ('AgeDays', 'Number', NULL, 0, N'age in days')
+  , ('AdmWtG', 'Number', NULL, 0, N'admission weight in grams')
+  , ('MdcProcOrLevel', 'Number', NULL, 1, N'highest OR procedure level of a procedure in this MDC')
+  , ('DxTraumaSites', 'Number', NULL, 0, N'distinct significant trauma body sites (1-8) over PDx and SDx')
+  , ('ProcTraumaSites', 'Number', NULL, 1, N'distinct significant trauma procedure sites (A-J)')
+  , ('PdxPdc', 'Codes', 'DxPdc', 0, N'PDx is in the PDC')
+  , ('DxPdc', 'Codes', 'DxPdc', 0, N'PDx or an SDx is in the PDC')
+  , ('PdxMdc', 'Codes', NULL, 0, N'MDC of the PDx')
+  , ('PdxAx', 'Codes', 'DxAx', 0, N'PDx has the AX')
+  , ('SdxAx', 'Codes', 'DxAx', 0, N'an SDx has the AX')
+  , ('DxAx', 'Codes', 'DxAx', 0, N'PDx or an SDx has the AX')
+  , ('ProcPdc', 'Codes', 'ProcPdc', 0, N'a procedure is in the PDC')
+  , ('ProcAx', 'Codes', 'ProcAx', 0, N'a procedure has the AX')
+  , ('ProcSite', 'Codes', NULL, 1, N'a trauma procedure is in the site (A-J)')
+  , ('DischType', 'Codes', NULL, 0, N'discharge type (4 = transferred, 8 and 9 = died)')
+  , ('SdxAxCount', 'CountCodes', 'DxAx', 0, N'number of SDx with the AX')
+  , ('DxAxCount', 'CountCodes', 'DxAx', 0, N'number of diagnoses (PDx and SDx) with the AX')
+  , ('ProcAxCount', 'CountCodes', 'ProcAx', 0, N'number of procedures with the AX')
+  , ('AnyOrProc', 'None', NULL, 0, N'any OR procedure')
+  , ('NoAdmWt', 'None', NULL, 0, N'admission weight not given')
+  , ('PdxTrauma', 'None', NULL, 0, N'PDx is a trauma code (MDC 24 site table)')
+  , ('UnacceptableObCombination', 'None', NULL, 0, N'obstetric codes that may not be combined (manual 2.3 rule 3)')
+  , ('Else', 'None', NULL, 0, N'always true: last row of a section')
+) AS s (ConditionType, ArgKind, CodeSource, SourceMissing, Description)
+    ON t.ConditionType = s.ConditionType
+WHEN MATCHED AND (t.ArgKind <> s.ArgKind OR ISNULL(t.CodeSource, '') <> ISNULL(s.CodeSource, '')
+        OR t.SourceMissing <> s.SourceMissing OR t.Description <> s.Description) THEN
+    UPDATE SET ArgKind = s.ArgKind
+      , CodeSource = s.CodeSource
+      , SourceMissing = s.SourceMissing
+      , Description = s.Description
+WHEN NOT MATCHED BY TARGET THEN
+    INSERT (ConditionType, ArgKind, CodeSource, SourceMissing, Description)
+    VALUES (s.ConditionType, s.ArgKind, s.CodeSource, s.SourceMissing, s.Description)
+WHEN NOT MATCHED BY SOURCE THEN
+    DELETE
+;
+GO
+
+--=====================================================================================================
+--                                             drg FlowRule
+--=====================================================================================================
+-- Purpose:  Flowchart rules: per MDC and section, the first row (by Seq) whose conditions all hold
+--           gives the result. Sections: PreMdc, Surgical, Medical, MDC 14 Delivery / Postpartum /
+--           Antenatal (reached by Goto), Split (MDC 14 delivery DCs and MDC 15: suffix digit
+--           instead of PCCL). IsOpen = the rule needs a table PhilHealth does not publish
+--           (unrelated OR procedure, OR level, trauma procedure site); the grouper warns instead of
+--           guessing.
+-- History:
+-- 2026-12-17  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('drg.FlowRule') IS NULL
+CREATE TABLE drg.FlowRule (
+    ID_RuleVersion      INT                             NOT NULL
+  , Mdc                 CHAR(2)                         NOT NULL
+  , Seq                 INT                             NOT NULL
+  , Section             VARCHAR(20)                     NOT NULL
+  , Conditions          NVARCHAR(1000)                  NOT NULL
+  , ResultType          VARCHAR(20)                     NOT NULL
+  , Result              VARCHAR(10)                     NULL
+  , SourcePage          INT                             NULL
+  , Note                NVARCHAR(400)                   NULL
+  , IsOpen              BIT                             NOT NULL
+  , CONSTRAINT PK_FlowRule              PRIMARY KEY CLUSTERED (ID_RuleVersion, Mdc, Seq)
+)
+GO
+
+--=====================================================================================================
+--                                        drg FlowRuleCondition
+--=====================================================================================================
+-- Purpose:  The conditions of each flowchart rule, parsed (all must hold). Codes is a | list.
+-- History:
+-- 2026-12-17  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('drg.FlowRuleCondition') IS NULL
+CREATE TABLE drg.FlowRuleCondition (
+    ID_RuleVersion      INT                             NOT NULL
+  , Mdc                 CHAR(2)                         NOT NULL
+  , Seq                 INT                             NOT NULL
+  , CondNo              TINYINT                         NOT NULL
+  , ConditionText       NVARCHAR(200)                   NOT NULL
+  , ConditionType       VARCHAR(30)                     NOT NULL
+  , Operator            VARCHAR(2)                      NULL
+  , Codes               VARCHAR(200)                    NULL
+  , Number              INT                             NULL
+  , CONSTRAINT PK_FlowRuleCondition     PRIMARY KEY CLUSTERED (ID_RuleVersion, Mdc, Seq, CondNo)
+)
+GO
+
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_ProcedureMap_Icd9' AND object_id = OBJECT_ID('drg.ProcedureMap'))
     CREATE INDEX IX_ProcedureMap_Icd9 ON drg.ProcedureMap (ID_RuleVersion, Icd9)
 GO

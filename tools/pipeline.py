@@ -1,4 +1,5 @@
 """PH-DRG rules pipeline: fetch -> verify -> land -> load -> build -> check -> activate.
+Sources: Annex B (PDF), Annex C (xlsx) and data\\flow_rules.csv (the Annex B flowcharts, typed in once).
 Runs as the phdrg_loader login (no DDL rights). Deploy first with tools/deploy_db.py.
 
 Usage:  .venv\\Scripts\\python tools\\pipeline.py              fetch from PhilHealth, then load
@@ -9,6 +10,7 @@ Options: --effective-from yyyy-mm-dd (default: month in the Annex B file name, e
 Safety:
   - one run at a time (SQL Server app lock); a second run exits
   - same files as an Active version = NoChange, nothing is written
+  - Annex B different from the one flow_rules.csv was typed from = stop (rules must be reviewed first)
   - load is one transaction, build is one transaction: a version is complete or absent
   - a version is used only after every Error check passes; until then the previous one stays Active
   - every run and step is logged in pipeline.Run / pipeline.RunStep with rows and duration
@@ -42,6 +44,7 @@ ANNEX_C_COLUMNS: Dict[str, str] = {
     "C_D1": "Drg, DrgName, DrgType, Dc, Mdc",
     "C_Combi": "CombiCode, Code1, Code1Description, Code2, Code2Description",
 }
+FLOW_RULE_COLUMNS: str = "Mdc, Seq, Section, Conditions, ResultType, Result, SourcePage, Note"
 EXTRACT_TO_TABLE: Dict[str, str] = {
     "c_a1": "C_A1", "c_a2": "C_A2", "c_a3": "C_A3", "c_a4": "C_A4", "c_b1": "C_B1", "c_b2": "C_B2", "c_b3": "C_B3",
     "c_c1": "C_C1", "c_c2": "C_C2", "c_c3": "C_C3", "c_c4": "C_C4", "c_c5": "C_C5", "c_d1": "C_D1", "c_combi": "C_Combi",
@@ -90,21 +93,30 @@ def pick_files(fetched: Dict[str, List[Any]]) -> Dict[str, Dict[str, Any]]:
         picked[key] = {"path": path, "url": url, "sha": sha256_file(path), "bytes": path.stat().st_size,
                        "published": published_date(path.name)}
         log(f"using {key}: {path.name}")
+    typed_from = CONFIG["files"]["flow_rules"]["annex_b_sha256"]
+    if picked["annex_b"]["sha"] != typed_from:
+        raise RuntimeError(
+            f"Annex B changed ({picked['annex_b']['path'].name}, sha256 {picked['annex_b']['sha'][:12]}...) since "
+            f"data/flow_rules.csv was typed from it (sha256 {typed_from[:12]}...): review the flowcharts, update "
+            "flow_rules.csv, then set flow_rules.annex_b_sha256 in config/sources.json")
     return picked
 
 
 def load_version(con: pyodbc.Connection, version: int, files: Dict[str, Dict[str, Any]],
-                 rows_b: List[Any], tables_c: Dict[str, List[Any]]) -> int:
+                 rows_b: List[Any], tables_c: Dict[str, List[Any]], rows_flow: List[Any]) -> int:
     """All annex rows of one version in one transaction. Returns rows inserted."""
     cur = con.cursor()
     cur.fast_executemany = True
     total = 0
     try:
-        for table in ["B_PdxPdc", "SourceFile"] + list(ANNEX_C_COLUMNS):
+        for table in ["B_PdxPdc", "SourceFile", "FlowRule"] + list(ANNEX_C_COLUMNS):
             cur.execute(f"DELETE FROM annex.{table} WHERE ID_RuleVersion = ?", version)
         cur.executemany("INSERT INTO annex.B_PdxPdc (ID_RuleVersion, Mdc, Icd10, Pdc, PdfPage) VALUES (?, ?, ?, ?, ?)",
                         [(version,) + tuple(r) for r in rows_b])
         total += len(rows_b)
+        cur.executemany(f"INSERT INTO annex.FlowRule (ID_RuleVersion, RowNum, {FLOW_RULE_COLUMNS}) VALUES ({', '.join(['?'] * 10)})",
+                        [[version] + r for r in rows_flow])
+        total += len(rows_flow)
         for key, rows in tables_c.items():
             table = EXTRACT_TO_TABLE[key]
             cols = ANNEX_C_COLUMNS[table]
@@ -162,8 +174,9 @@ def main() -> int:
                           else files["annex_b"]["published"] or datetime.date.today())
         with run.step("CreateVersion"):
             row = first_result(ctl.cursor().execute(
-                "EXEC pipeline.spRuleVersion_Create @AnnexBSha256 = ?, @AnnexCSha256 = ?, @EffectiveFrom = ?, @Force = ?",
-                files["annex_b"]["sha"], files["annex_c"]["sha"], effective_from, 1 if args.force else 0)).fetchone()
+                "EXEC pipeline.spRuleVersion_Create @AnnexBSha256 = ?, @AnnexCSha256 = ?, @FlowRulesSha256 = ?, @EffectiveFrom = ?, @Force = ?",
+                files["annex_b"]["sha"], files["annex_c"]["sha"], files["flow_rules"]["sha"], effective_from,
+                1 if args.force else 0)).fetchone()
             run.rule_version = row.ID_RuleVersion
         if row.Action == "NoChange":
             message = (f"files unchanged, version {run.rule_version} stays Active" if row.PreviousStatus == "Active"
@@ -185,8 +198,14 @@ def main() -> int:
             s.rows = sum(len(r) for r in tables_c.values())
         log("annex C: " + ", ".join(f"{EXTRACT_TO_TABLE[t]}={len(r)}" for t, r in tables_c.items()))
 
+        with run.step("ExtractFlowRules") as s:
+            import extract_flow_rules
+            rows_flow = extract_flow_rules.extract(files["flow_rules"]["path"])
+            s.rows = len(rows_flow)
+        log(f"flow rules: {len(rows_flow)} rows")
+
         with run.step("Load") as s:
-            s.rows = load_version(work, run.rule_version, files, rows_b, tables_c)
+            s.rows = load_version(work, run.rule_version, files, rows_b, tables_c, rows_flow)
 
         with run.step("Build"):
             ctl.cursor().execute("EXEC drg.spRuleVersion_Build @ID_RuleVersion = ?", run.rule_version)

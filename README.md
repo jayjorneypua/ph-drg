@@ -1,7 +1,8 @@
 # ph-drg
 
-PhilHealth DRG grouper. The grouping rules (Implementation Manual, Annex B, Annex C) are fetched, versioned
-and checked in SQL Server; a .NET `POST /group` API serves them (next phase).
+PhilHealth DRG grouper. The grouping rules (Implementation Manual, Annex B, Annex C, and the Annex B flowcharts
+typed into data/flow_rules.csv) are fetched, versioned and checked in SQL Server; a .NET `POST /group` API serves
+them (next phase).
 
 ## Why
 PhilHealth's own grouper is internal. Billing systems need the same DRG answer before they submit a claim.
@@ -9,13 +10,22 @@ PhilHealth's own grouper is internal. Billing systems need the same DRG answer b
 ## How it works
 1. Fetch: crawls PhilHealth pages, finds files by name pattern (config/sources.json), HTTPS + philhealth.gov.ph only, 3 retries
 2. Verify: real PDF/xlsx by file header, size, sha256; saved to data/raw, never overwritten
-3. Load: Annex B (PDF tables) + Annex C (14 sheets) as raw text into annex.*, one transaction per version
+3. Load: Annex B (PDF tables) + Annex C (14 sheets) + flow_rules.csv as raw text into annex.*, one transaction per version
 4. Build: drg.spRuleVersion_Build types and cleans into drg.*, one transaction
-5. Check: test.spRuleVersion_Check (row counts vs previous version, duplicates, structure, official manual values)
+5. Check: test.spRuleVersion_Check (row counts vs previous version, duplicates, structure, official manual values,
+   flowchart rules: every condition parses, every PDC/AX code exists in Annex B/C, every DC/DRG exists in D1)
 6. Activate: only if no Error check failed; an older Active version with the same date is retired
 
 Same files as the Active version = NoChange. One run at a time. Every run and step is logged with rows and duration
 (pipeline.Run, pipeline.RunStep). The pipeline login (phdrg_loader) can only write annex.* and execute procedures.
+
+## Flowchart rules (data/flow_rules.csv)
+PhilHealth publishes the MDC logic (Annex B, 52 pages) only as pictures, so it was typed in once: 728 rows, one per
+branch. Per MDC and section the first row (by Seq) whose conditions all hold gives the result (DC, DRG, Goto a
+section, Suffix, MDC). Conditions are `Type<op>Value` joined with ` & `; a value list uses `|`. The allowed condition
+types are drg.ConditionType (the contract with the grouper engine). The file records nothing about Annex B itself:
+config/sources.json holds the sha256 of the Annex B it was typed from, and the pipeline stops if Annex B changes, until
+the rules are reviewed. A changed flow_rules.csv is a new rule version.
 
 ## Setup
     py -m venv .venv
@@ -44,7 +54,14 @@ deploy rerunnable. The three source files in data\ are committed so CI has them.
 - 39 ICD-10 codes in MDC 12 and 13 (patient sex decides); C86.6, N39.3, S81.9 in two other MDCs with no stated rule
 - 11 Annex C C2 CC codes not in A1 (older ICD-10 codes, unreachable by valid claims)
 - PhilHealth file links move; the fetch crawls by name pattern, and --local covers outages
+- Annex B/C publish no OR procedure level (unrelated OR DC 26xx, MDC 18/23/25 surgery) and no trauma procedure site
+  (MDC 24 surgery, multiple trauma by procedures): the Annex B ICD-9-CM tables for MDC 18, 23, 24, 25 are empty and
+  B1 has no rows for MDC 14, 15, 18-20, 23-26. The 42 rules that need them are flagged open (FlowRule_Open warning);
+  the grouper will warn on them instead of guessing
+- Annex B p181 (MDC 09) prints AX 99PBX (blood transfusion) for multiple debridement; B3 9PBX (86.22 done more than
+  once) is used. Multiple trauma (pre-MDC) follows Thai DRG 6.2 Vol 2 p351, the logic PhilHealth adapted
+- Same-day DCs 0620, 0622, 0625 cannot be reached (24 h minimum stay)
 
 ## Next
-Flowchart rules (52 Annex B images), grouper engine (C#, rules in memory), POST /group API with execute-only role,
+Grouper engine (C#, rules in memory; needs the MDC 24 trauma site table from Annex B pp 359-374 loaded), POST /group API with execute-only role,
 API keys, rate limits, audit log saved before reply, load test.

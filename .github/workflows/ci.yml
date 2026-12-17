@@ -1,5 +1,5 @@
 # Runs the whole pipeline against a real SQL Server 2025 on every push and PR, and checks the
-# success path, the no-change path, a forced reload and the failure path.
+# success path, the no-change path, a forced reload and the failure paths (broken Annex C, bad flow rule).
 name: ci
 
 on:
@@ -80,6 +80,22 @@ jobs:
           echo "active versions: $active"
           test "$active" = "2"
           rm "data/03_Annex_C_Clinical_Code_Annexes(12_2099).xlsx"
+
+      - name: bad flow rule fails and version 2 stays active
+        run: |
+          cp data/flow_rules.csv /tmp/flow_rules.csv
+          echo "01,9990,Medical,Else,DC,9999,10,ci test: DC 9999 does not exist" >> data/flow_rules.csv
+          if output=$(python tools/pipeline.py --local); then
+            echo "$output"
+            echo "pipeline should have failed on a bad flow rule"
+            exit 1
+          fi
+          echo "$output"
+          echo "$output" | grep -q "FlowRule_BadResult"
+          active=$(docker exec sql /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASSWORD" -C -d PhDrg -h -1 -W -Q "SET NOCOUNT ON SELECT STRING_AGG(CAST(ID AS VARCHAR(10)), ',') FROM pipeline.RuleVersion WHERE Status = 'Active'")
+          echo "active versions: $active"
+          test "$active" = "2"
+          cp /tmp/flow_rules.csv data/flow_rules.csv
 
       - name: deploy is rerunnable
         run: python tools/deploy_db.py

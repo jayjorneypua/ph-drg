@@ -91,16 +91,18 @@ GO
 --=====================================================================================================
 --                                        pipeline spRuleVersion_Create
 --=====================================================================================================
--- Purpose:  Decides what a run does with the files it found:
+-- Purpose:  Decides what a run does with the files it found (Annex B, Annex C, flow rules):
 --             NoChange  same files as an Active or Retired version (and not forced)
 --             Reload    same files as a version that never got Active (earlier run failed)
 --             New       new files, or forced: a new version, so the Active one keeps serving meanwhile
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the procedure.
+-- 2026-12-17  Jay Jorney Pua          Added @FlowRulesSha256.
 --=====================================================================================================
 CREATE OR ALTER PROCEDURE pipeline.spRuleVersion_Create
     @AnnexBSha256       CHAR(64)
   , @AnnexCSha256       CHAR(64)
+  , @FlowRulesSha256    CHAR(64)
   , @EffectiveFrom      DATE
   , @Force              BIT             = 0
 AS BEGIN
@@ -118,6 +120,7 @@ AS BEGIN
     FROM pipeline.RuleVersion WITH (UPDLOCK, HOLDLOCK)
     WHERE AnnexBSha256 = @AnnexBSha256
         AND AnnexCSha256 = @AnnexCSha256
+        AND FlowRulesSha256 = @FlowRulesSha256
     ORDER BY ID DESC
 
     IF @ID IS NOT NULL AND @Status IN ('Active', 'Retired') AND @Force = 0
@@ -140,8 +143,8 @@ AS BEGIN
         SELECT @ID = ISNULL(MAX(ID), 0) + 1
         FROM pipeline.RuleVersion WITH (UPDLOCK, HOLDLOCK)
 
-        INSERT INTO pipeline.RuleVersion (ID, EffectiveFrom, AnnexBSha256, AnnexCSha256)
-        VALUES (@ID, @EffectiveFrom, @AnnexBSha256, @AnnexCSha256)
+        INSERT INTO pipeline.RuleVersion (ID, EffectiveFrom, AnnexBSha256, AnnexCSha256, FlowRulesSha256)
+        VALUES (@ID, @EffectiveFrom, @AnnexBSha256, @AnnexCSha256, @FlowRulesSha256)
     END
 
     COMMIT TRANSACTION
@@ -256,10 +259,11 @@ GO
 --=====================================================================================================
 --                                        pipeline spRuleVersion_ChangeReport
 --=====================================================================================================
--- Purpose:  What changed in a version vs the version before it: diagnosis to PDC rows and DRGs added,
---           removed or changed. Empty for the first version.
+-- Purpose:  What changed in a version vs the version before it: diagnosis to PDC rows, DRGs and
+--           flowchart rules added, removed or changed. Empty for the first version.
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the procedure.
+-- 2026-12-17  Jay Jorney Pua          Added flowchart rule changes.
 --=====================================================================================================
 CREATE OR ALTER PROCEDURE pipeline.spRuleVersion_ChangeReport
     @ID_RuleVersion     INT
@@ -304,6 +308,23 @@ AS BEGIN
         FULL JOIN prev_drg AS p ON p.Drg = c.Drg
         WHERE p.Drg IS NULL OR c.Drg IS NULL OR p.Dc <> c.Dc
     )
+    , cur_rule AS
+    (
+        SELECT Mdc, Seq, Section, Conditions, ResultType, Result FROM drg.FlowRule WHERE ID_RuleVersion = @ID_RuleVersion
+    )
+    , prev_rule AS
+    (
+        SELECT Mdc, Seq, Section, Conditions, ResultType, Result FROM drg.FlowRule WHERE ID_RuleVersion = @ID_Previous
+    )
+    , rule_changes AS
+    (
+        SELECT CASE WHEN p.Seq IS NULL THEN 'Added' WHEN c.Seq IS NULL THEN 'Removed' ELSE 'Changed' END AS ChangeType
+        FROM cur_rule AS c
+        FULL JOIN prev_rule AS p ON p.Mdc = c.Mdc AND p.Seq = c.Seq
+        WHERE p.Seq IS NULL OR c.Seq IS NULL
+            OR p.Section <> c.Section OR p.Conditions <> c.Conditions OR p.ResultType <> c.ResultType
+            OR ISNULL(p.Result, '') <> ISNULL(c.Result, '')
+    )
     SELECT 'DiagnosisPdc' AS RuleTable, ChangeType, COUNT(*) AS Changes
     FROM pdc_changes
     WHERE @ID_Previous IS NOT NULL
@@ -311,6 +332,11 @@ AS BEGIN
     UNION ALL
     SELECT 'Drg', ChangeType, COUNT(*)
     FROM drg_changes
+    WHERE @ID_Previous IS NOT NULL
+    GROUP BY ChangeType
+    UNION ALL
+    SELECT 'FlowRule', ChangeType, COUNT(*)
+    FROM rule_changes
     WHERE @ID_Previous IS NOT NULL
     GROUP BY ChangeType
 END

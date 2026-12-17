@@ -8,8 +8,11 @@
 --             A1  a code can sit in two MDCs (12 male / 13 female), so the key is code + MDC
 --             B3  Excel stored some ICD-9 codes as numbers (0040 -> 40): leading zeros restored only
 --                 when a known code matches, otherwise kept as written and reported as unresolved
+--           Flowchart rules: conditions 'A & B & C' split into rows, each parsed into type, operator,
+--           codes and number. Malformed or unknown ones are kept and reported by the checks.
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the procedure.
+-- 2026-12-17  Jay Jorney Pua          Added drg.FlowRule and drg.FlowRuleCondition.
 --=====================================================================================================
 CREATE OR ALTER PROCEDURE drg.spRuleVersion_Build
     @ID_RuleVersion     INT
@@ -35,6 +38,8 @@ AS BEGIN
         DELETE FROM drg.Drg WHERE ID_RuleVersion = @ID_RuleVersion
         DELETE FROM drg.Combination WHERE ID_RuleVersion = @ID_RuleVersion
         DELETE FROM drg.ErrorCode WHERE ID_RuleVersion = @ID_RuleVersion
+        DELETE FROM drg.FlowRuleCondition WHERE ID_RuleVersion = @ID_RuleVersion
+        DELETE FROM drg.FlowRule WHERE ID_RuleVersion = @ID_RuleVersion
 
         ;WITH ranked AS
         (
@@ -278,6 +283,109 @@ AS BEGIN
         SELECT @ID_RuleVersion, Code, LEFT(Description, 400), LEFT(Solution, 1000)
         FROM ranked
         WHERE RowRank = 1
+
+        ;WITH ranked AS
+        (
+            SELECT RIGHT('0' + TRIM(Mdc), 2) AS Mdc
+              , TRY_CAST(Seq AS INT) AS Seq
+              , TRIM(Section) AS Section
+              , TRIM(ISNULL(Conditions, '')) AS Conditions
+              , TRIM(ResultType) AS ResultType
+              , NULLIF(TRIM(Result), '') AS Result
+              , TRY_CAST(SourcePage AS INT) AS SourcePage
+              , NULLIF(TRIM(Note), '') AS Note
+              , ROW_NUMBER() OVER (PARTITION BY RIGHT('0' + TRIM(Mdc), 2), TRY_CAST(Seq AS INT) ORDER BY RowNum) AS RowRank
+            FROM annex.FlowRule
+            WHERE ID_RuleVersion = @ID_RuleVersion
+                AND TRIM(Mdc) LIKE '[0-9]%'
+                AND LEN(TRIM(Mdc)) <= 2
+                AND TRY_CAST(Seq AS INT) IS NOT NULL
+                AND NULLIF(TRIM(Section), '') IS NOT NULL
+                AND NULLIF(TRIM(ResultType), '') IS NOT NULL
+        )
+        INSERT INTO drg.FlowRule (ID_RuleVersion, Mdc, Seq, Section, Conditions, ResultType, Result, SourcePage, Note, IsOpen)
+        SELECT @ID_RuleVersion
+          , Mdc
+          , Seq
+          , LEFT(Section, 20)
+          , Conditions
+          , LEFT(ResultType, 20)
+          , LEFT(Result, 10)
+          , SourcePage
+          , LEFT(Note, 400)
+          , CASE WHEN ResultType = 'UnrelatedOr' THEN 1 ELSE 0 END
+        FROM ranked
+        WHERE RowRank = 1
+
+        -- 'ProcAx=99PDX & LosDays>=21' -> one row per condition; 'Type<op>Arg', count types 'Type=Codes<op>N'
+        ;WITH parsed AS
+        (
+            SELECT r.Mdc
+              , r.Seq
+              , a.Cond
+              , c.ConditionType
+              , d.Op1
+              , e.Arg
+              , f.Q
+              , h.Op2
+              , g.Rest2
+            FROM drg.FlowRule AS r
+            CROSS APPLY STRING_SPLIT(REPLACE(r.Conditions, ' & ', '&'), '&') AS s
+            CROSS APPLY (SELECT TRIM(s.value) AS Cond) AS a
+            CROSS APPLY (SELECT PATINDEX('%[<>=]%', a.Cond) AS P) AS b
+            CROSS APPLY (SELECT CASE WHEN b.P = 0 THEN a.Cond ELSE LEFT(a.Cond, b.P - 1) END AS ConditionType
+                              , CASE WHEN b.P > 0 THEN SUBSTRING(a.Cond, b.P, 200) END AS Rest) AS c
+            CROSS APPLY (SELECT CASE WHEN c.Rest LIKE '>=%' THEN '>=' WHEN c.Rest LIKE '<=%' THEN '<=' ELSE LEFT(c.Rest, 1) END AS Op1) AS d
+            CROSS APPLY (SELECT SUBSTRING(c.Rest, LEN(d.Op1) + 1, 200) AS Arg) AS e
+            CROSS APPLY (SELECT PATINDEX('%[<>]%', e.Arg) AS Q) AS f
+            CROSS APPLY (SELECT CASE WHEN f.Q > 0 THEN SUBSTRING(e.Arg, f.Q, 200) END AS Rest2) AS g
+            CROSS APPLY (SELECT CASE WHEN g.Rest2 LIKE '>=%' THEN '>=' WHEN g.Rest2 LIKE '<=%' THEN '<=' ELSE LEFT(g.Rest2, 1) END AS Op2) AS h
+            WHERE r.ID_RuleVersion = @ID_RuleVersion
+                AND TRIM(s.value) <> ''
+        )
+        , typed AS
+        (
+            SELECT p.Mdc
+              , p.Seq
+              , p.Cond
+              , p.ConditionType
+              , CASE WHEN t.ArgKind = 'CountCodes' THEN p.Op2 ELSE p.Op1 END AS Operator
+              , CASE
+                    WHEN t.ArgKind = 'Codes' THEN p.Arg
+                    WHEN t.ArgKind = 'CountCodes' AND p.Q > 1 THEN LEFT(p.Arg, p.Q - 1)
+                END AS Codes
+              , CASE
+                    WHEN t.ArgKind = 'Number' THEN TRY_CAST(p.Arg AS INT)
+                    WHEN t.ArgKind = 'CountCodes' THEN TRY_CAST(SUBSTRING(p.Rest2, LEN(p.Op2) + 1, 20) AS INT)
+                END AS Number
+              -- unknown types keep their argument as text so the check can show it
+              , CASE WHEN t.ConditionType IS NULL THEN p.Arg END AS UnknownArg
+            FROM parsed AS p
+            LEFT JOIN drg.ConditionType AS t ON t.ConditionType = p.ConditionType
+        )
+        INSERT INTO drg.FlowRuleCondition (ID_RuleVersion, Mdc, Seq, CondNo, ConditionText, ConditionType, Operator, Codes, Number)
+        SELECT @ID_RuleVersion
+          , Mdc
+          , Seq
+          , ROW_NUMBER() OVER (PARTITION BY Mdc, Seq ORDER BY ConditionType, Cond)
+          , LEFT(Cond, 200)
+          , LEFT(ConditionType, 30)
+          , Operator
+          , LEFT(COALESCE(Codes, UnknownArg), 200)
+          , Number
+        FROM typed
+
+        UPDATE r
+        SET IsOpen = 1
+        FROM drg.FlowRule AS r
+        WHERE r.ID_RuleVersion = @ID_RuleVersion
+            AND EXISTS (SELECT 1
+                        FROM drg.FlowRuleCondition AS c
+                        JOIN drg.ConditionType AS t ON t.ConditionType = c.ConditionType
+                        WHERE c.ID_RuleVersion = r.ID_RuleVersion
+                            AND c.Mdc = r.Mdc
+                            AND c.Seq = r.Seq
+                            AND t.SourceMissing = 1)
 
         UPDATE pipeline.RuleVersion
         SET Status = 'Built'

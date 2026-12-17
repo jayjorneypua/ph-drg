@@ -1,10 +1,12 @@
 --=====================================================================================================
 --                                        pipeline RuleVersion
 --=====================================================================================================
--- Purpose:  One row per PhilHealth release loaded (Annex B + Annex C). Only Active versions are used
---           for grouping; claims use the version in force on their discharge date.
+-- Purpose:  One row per PhilHealth release loaded (Annex B + Annex C + the flowchart rules typed from
+--           Annex B). Only Active versions are used for grouping; claims use the version in force on
+--           their discharge date.
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the table.
+-- 2026-12-17  Jay Jorney Pua          Added FlowRulesSha256: a change to data\flow_rules.csv is a new version.
 --=====================================================================================================
 IF OBJECT_ID('pipeline.RuleVersion') IS NULL
 CREATE TABLE pipeline.RuleVersion (
@@ -13,12 +15,18 @@ CREATE TABLE pipeline.RuleVersion (
   , EffectiveFrom       DATE                            NOT NULL
   , AnnexBSha256        CHAR(64)                        NOT NULL
   , AnnexCSha256        CHAR(64)                        NOT NULL
+  , FlowRulesSha256     CHAR(64)                        NOT NULL    CONSTRAINT DF_RuleVersion_FlowRulesSha256 DEFAULT ('')
   , CreatedDate         DATETIME2(3)                    NOT NULL    CONSTRAINT DF_RuleVersion_CreatedDate   DEFAULT (SYSUTCDATETIME())
   , StatusDate          DATETIME2(3)                    NOT NULL    CONSTRAINT DF_RuleVersion_StatusDate    DEFAULT (SYSUTCDATETIME())
   , Note                NVARCHAR(400)                   NULL
   , CONSTRAINT PK_RuleVersion             PRIMARY KEY CLUSTERED (ID)
   , CONSTRAINT CK_RuleVersion_Status      CHECK (Status IN ('Loading', 'Loaded', 'Built', 'Active', 'Failed', 'Retired'))
 )
+GO
+
+-- databases deployed before FlowRulesSha256 existed
+IF COL_LENGTH('pipeline.RuleVersion', 'FlowRulesSha256') IS NULL
+    ALTER TABLE pipeline.RuleVersion ADD FlowRulesSha256 CHAR(64) NOT NULL CONSTRAINT DF_RuleVersion_FlowRulesSha256 DEFAULT ('')
 GO
 
 --=====================================================================================================

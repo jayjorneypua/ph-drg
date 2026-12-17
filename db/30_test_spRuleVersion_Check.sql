@@ -6,6 +6,7 @@
 --           Results are saved in test.CheckResult and returned, failures first.
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the procedure.
+-- 2026-12-17  Jay Jorney Pua          Added the flowchart rule checks (section 4).
 --=====================================================================================================
 CREATE OR ALTER PROCEDURE test.spRuleVersion_Check
     @ID_RuleVersion     INT
@@ -37,11 +38,13 @@ AS BEGIN
         UNION ALL SELECT 'CclMatrix', ID_RuleVersion, COUNT(*) FROM drg.CclMatrix GROUP BY ID_RuleVersion
         UNION ALL SELECT 'PcclTable', ID_RuleVersion, COUNT(*) FROM drg.PcclTable GROUP BY ID_RuleVersion
         UNION ALL SELECT 'Drg', ID_RuleVersion, COUNT(*) FROM drg.Drg GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'FlowRule', ID_RuleVersion, COUNT(*) FROM drg.FlowRule GROUP BY ID_RuleVersion
     )
     , table_names AS
     (
         SELECT TableName FROM (VALUES ('Diagnosis'), ('ProcedureMap'), ('ProcedurePdc'), ('DiagnosisPdc'), ('DiagnosisAx')
-            , ('ProcedureAx'), ('DaggerAsterisk'), ('CcExclusion'), ('CcRow'), ('DcColumn'), ('CclMatrix'), ('PcclTable'), ('Drg')) AS t (TableName)
+            , ('ProcedureAx'), ('DaggerAsterisk'), ('CcExclusion'), ('CcRow'), ('DcColumn'), ('CclMatrix'), ('PcclTable'), ('Drg')
+            , ('FlowRule')) AS t (TableName)
     )
     , compared AS
     (
@@ -178,6 +181,114 @@ AS BEGIN
       , CASE WHEN EXISTS (SELECT 1 FROM drg.PcclTable WHERE ID_RuleVersion = @ID_RuleVersion AND CclList = '3,2,1,1' AND Pccl = 4) THEN 0 ELSE 1 END, NULL
     INSERT INTO @Result SELECT 'Manual_Drgs04523And02110And26549Exist', 'Error'
       , 3 - (SELECT COUNT(*) FROM drg.Drg WHERE ID_RuleVersion = @ID_RuleVersion AND Drg IN ('04523', '02110', '26549')), NULL
+
+    -- 4. flowchart rules (data\flow_rules.csv): every rule loads, parses, and points at codes and
+    --    results that exist in this version's Annex B and Annex C
+    INSERT INTO @Result SELECT 'FlowRule_RawRowsNotBuilt', 'Error'
+      , (SELECT COUNT(*) FROM annex.FlowRule WHERE ID_RuleVersion = @ID_RuleVersion)
+        - (SELECT COUNT(*) FROM drg.FlowRule WHERE ID_RuleVersion = @ID_RuleVersion)
+      , 'CSV rows dropped: duplicate MDC + Seq, or missing MDC, Seq, Section or ResultType'
+
+    ;WITH bad AS
+    (
+        SELECT CONCAT(c.Mdc, '/', c.Seq, ' ', c.ConditionText) AS Item
+        FROM drg.FlowRuleCondition AS c
+        LEFT JOIN drg.ConditionType AS t ON t.ConditionType = c.ConditionType
+        WHERE c.ID_RuleVersion = @ID_RuleVersion
+            AND (t.ConditionType IS NULL
+                OR (t.ArgKind = 'None' AND c.Operator IS NOT NULL)
+                OR (t.ArgKind = 'Number' AND (c.Number IS NULL OR ISNULL(c.Operator, '') NOT IN ('=', '<', '<=', '>', '>=')))
+                OR (t.ArgKind = 'Codes' AND (ISNULL(c.Codes, '') = '' OR ISNULL(c.Operator, '') <> '=' OR c.Codes LIKE '%[<>=]%'))
+                OR (t.ArgKind = 'CountCodes' AND (ISNULL(c.Codes, '') = '' OR c.Number IS NULL OR ISNULL(c.Operator, '') NOT IN ('=', '<', '<=', '>', '>='))))
+        UNION ALL
+        SELECT CONCAT(r.Mdc, '/', r.Seq, ' (no conditions)')
+        FROM drg.FlowRule AS r
+        WHERE r.ID_RuleVersion = @ID_RuleVersion
+            AND NOT EXISTS (SELECT 1 FROM drg.FlowRuleCondition AS c WHERE c.ID_RuleVersion = r.ID_RuleVersion AND c.Mdc = r.Mdc AND c.Seq = r.Seq)
+    )
+    INSERT INTO @Result SELECT 'FlowRule_BadCondition', 'Error', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(CAST(Item AS NVARCHAR(MAX)), ', '), ''), 1000)
+    FROM bad
+
+    ;WITH codes AS
+    (
+        SELECT c.Mdc
+          , c.Seq
+          , t.CodeSource
+          , TRIM(s.value) AS Code
+        FROM drg.FlowRuleCondition AS c
+        JOIN drg.ConditionType AS t ON t.ConditionType = c.ConditionType
+        CROSS APPLY STRING_SPLIT(c.Codes, '|') AS s
+        WHERE c.ID_RuleVersion = @ID_RuleVersion
+            AND t.CodeSource IS NOT NULL
+    )
+    , missing AS
+    (
+        SELECT CONCAT(x.Mdc, '/', x.Seq, ' ', x.Code, ' (', x.CodeSource, ')') AS Item
+        FROM codes AS x
+        WHERE (x.CodeSource = 'DxPdc' AND NOT EXISTS (SELECT 1 FROM drg.DiagnosisPdc AS d WHERE d.ID_RuleVersion = @ID_RuleVersion AND d.Pdc = x.Code))
+            OR (x.CodeSource = 'DxAx' AND NOT EXISTS (SELECT 1 FROM drg.DiagnosisAx AS d WHERE d.ID_RuleVersion = @ID_RuleVersion AND d.Ax = x.Code))
+            OR (x.CodeSource = 'ProcPdc' AND NOT EXISTS (SELECT 1 FROM drg.ProcedurePdc AS p WHERE p.ID_RuleVersion = @ID_RuleVersion AND p.Pdc = x.Code))
+            OR (x.CodeSource = 'ProcAx' AND NOT EXISTS (SELECT 1 FROM drg.ProcedureAx AS p WHERE p.ID_RuleVersion = @ID_RuleVersion AND p.Ax = x.Code))
+    )
+    INSERT INTO @Result SELECT 'FlowRule_CodeNotInAnnex', 'Error', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(CAST(Item AS NVARCHAR(MAX)), ', '), ''), 1000)
+    FROM missing
+
+    ;WITH bad AS
+    (
+        SELECT CONCAT(r.Mdc, '/', r.Seq, ' ', r.ResultType, ' ', r.Result) AS Item
+        FROM drg.FlowRule AS r
+        WHERE r.ID_RuleVersion = @ID_RuleVersion
+            AND NOT (
+                   (r.ResultType = 'DC' AND EXISTS (SELECT 1 FROM drg.Drg AS g WHERE g.ID_RuleVersion = @ID_RuleVersion AND g.Dc = r.Result AND g.Mdc = r.Mdc))
+                OR (r.ResultType = 'DRG' AND EXISTS (SELECT 1 FROM drg.Drg AS g WHERE g.ID_RuleVersion = @ID_RuleVersion AND g.Drg = r.Result))
+                OR (r.ResultType = 'Goto' AND EXISTS (SELECT 1 FROM drg.FlowRule AS s WHERE s.ID_RuleVersion = @ID_RuleVersion AND s.Mdc = r.Mdc AND s.Section = r.Result))
+                OR (r.ResultType = 'Suffix' AND r.Section = 'Split' AND ISNULL(r.Result, '') IN ('0', '1', '2', '3', '4'))
+                OR (r.ResultType IN ('Mdc', 'Outpatient') AND r.Mdc = '00' AND ISNULL(r.Result, '') LIKE '[0-9][0-9]')
+                OR (r.ResultType IN ('PdxMdc', 'UnrelatedOr') AND r.Result IS NULL))
+    )
+    INSERT INTO @Result SELECT 'FlowRule_BadResult', 'Error', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(CAST(Item AS NVARCHAR(MAX)), ', '), ''), 1000)
+    FROM bad
+
+    INSERT INTO @Result SELECT 'FlowRule_MdcWithoutRules', 'Error', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(CAST(m.Mdc AS VARCHAR(MAX)), ', '), ''), 1000)
+    FROM (SELECT DISTINCT Mdc FROM drg.Drg WHERE ID_RuleVersion = @ID_RuleVersion AND Mdc <= '25') AS m
+    WHERE NOT EXISTS (SELECT 1 FROM drg.FlowRule AS r WHERE r.ID_RuleVersion = @ID_RuleVersion AND r.Mdc = m.Mdc)
+
+    -- reported, not blocking: same-day DCs (0620, 0622, 0625) cannot occur with the 24 h minimum stay
+    ;WITH reached AS
+    (
+        SELECT Result AS Dc FROM drg.FlowRule WHERE ID_RuleVersion = @ID_RuleVersion AND ResultType = 'DC'
+        UNION
+        SELECT LEFT(Result, 4) FROM drg.FlowRule WHERE ID_RuleVersion = @ID_RuleVersion AND ResultType = 'DRG'
+    )
+    INSERT INTO @Result SELECT 'FlowRule_DcNotReached', 'Warning', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(CAST(d.Dc AS VARCHAR(MAX)), ', ') WITHIN GROUP (ORDER BY d.Dc), ''), 1000)
+    FROM (SELECT DISTINCT Dc FROM drg.Drg WHERE ID_RuleVersion = @ID_RuleVersion AND Mdc <= '25' AND Dc NOT LIKE '26%') AS d
+    WHERE NOT EXISTS (SELECT 1 FROM reached AS x WHERE x.Dc = d.Dc)
+
+    -- reported, not blocking: PDCs reached through an Else row (22C, 25A) are not named in any rule
+    ;WITH used AS
+    (
+        SELECT DISTINCT TRIM(s.value) AS Pdc
+        FROM drg.FlowRuleCondition AS c
+        CROSS APPLY STRING_SPLIT(c.Codes, '|') AS s
+        WHERE c.ID_RuleVersion = @ID_RuleVersion
+            AND c.ConditionType IN ('PdxPdc', 'DxPdc')
+    )
+    INSERT INTO @Result SELECT 'FlowRule_DxPdcNotNamed', 'Warning', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(CAST(p.Pdc AS VARCHAR(MAX)), ', ') WITHIN GROUP (ORDER BY p.Pdc), ''), 1000)
+    FROM (SELECT DISTINCT Pdc FROM drg.DiagnosisPdc WHERE ID_RuleVersion = @ID_RuleVersion) AS p
+    WHERE NOT EXISTS (SELECT 1 FROM used AS u WHERE u.Pdc = p.Pdc)
+
+    -- reported, not blocking: rules that need a table PhilHealth does not publish (grouper warns on them)
+    INSERT INTO @Result SELECT 'FlowRule_Open', 'Warning', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(CAST(CONCAT(Mdc, '/', Seq) AS VARCHAR(MAX)), ', ') WITHIN GROUP (ORDER BY Mdc, Seq), ''), 1000)
+    FROM drg.FlowRule
+    WHERE ID_RuleVersion = @ID_RuleVersion
+        AND IsOpen = 1
 
     DELETE FROM test.CheckResult
     WHERE ID_RuleVersion = @ID_RuleVersion
