@@ -1109,8 +1109,8 @@ AS BEGIN
     CROSS APPLY (
         SELECT CASE
                 WHEN COUNT(*) = 1 THEN MIN(drg_row.Drg)
-                ELSE COALESCE(MIN(CASE WHEN RIGHT(drg_row.Drg, 1) <> '9' AND CAST(RIGHT(drg_row.Drg, 1) AS INT) >= claim.Pccl THEN drg_row.Drg END)
-                            , MAX(CASE WHEN RIGHT(drg_row.Drg, 1) <> '9' THEN drg_row.Drg END))
+                ELSE COALESCE(NULLIF(MIN(CASE WHEN RIGHT(drg_row.Drg, 1) <> '9' AND CAST(RIGHT(drg_row.Drg, 1) AS INT) >= claim.Pccl THEN drg_row.Drg ELSE '~' END), '~')
+                            , NULLIF(MAX(CASE WHEN RIGHT(drg_row.Drg, 1) <> '9' THEN drg_row.Drg ELSE '' END), ''))
             END AS Drg
         FROM drg.Drg AS drg_row
         WHERE drg_row.ID_RuleVersion = claim.ID_RuleVersion
