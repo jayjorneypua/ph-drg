@@ -289,8 +289,11 @@ GO
 --           CodeSource: where every code must exist (checked by test.spRuleVersion_Check).
 --           SourceMissing: needs a table PhilHealth does not publish (OR procedure level, trauma
 --           procedure site), so rules using it are open: the grouper warns instead of guessing.
+--           FactType / ItemKind: which claim facts drg.spClaim_Group matches the codes against
+--           (ItemKind P = PDx only, S = SDx only, NULL = any item).
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the table.
+-- 2026-12-17  Jay Jorney Pua          Added FactType and ItemKind for the grouper.
 --=====================================================================================================
 IF OBJECT_ID('drg.ConditionType') IS NULL
 CREATE TABLE drg.ConditionType (
@@ -299,55 +302,66 @@ CREATE TABLE drg.ConditionType (
   , CodeSource          VARCHAR(10)                     NULL
   , SourceMissing       BIT                             NOT NULL
   , Description         NVARCHAR(200)                   NOT NULL
+  , FactType            VARCHAR(10)                     NULL
+  , ItemKind            CHAR(1)                         NULL
   , CONSTRAINT PK_ConditionType         PRIMARY KEY CLUSTERED (ConditionType)
   , CONSTRAINT CK_ConditionType_ArgKind CHECK (ArgKind IN ('None', 'Number', 'Codes', 'CountCodes'))
   , CONSTRAINT CK_ConditionType_CodeSource CHECK (CodeSource IN ('DxPdc', 'DxAx', 'ProcPdc', 'ProcAx'))
 )
 GO
 
-MERGE drg.ConditionType AS t
+-- databases deployed before FactType / ItemKind existed
+IF COL_LENGTH('drg.ConditionType', 'FactType') IS NULL
+    ALTER TABLE drg.ConditionType ADD FactType VARCHAR(10) NULL, ItemKind CHAR(1) NULL
+GO
+
+MERGE drg.ConditionType AS target
 USING (VALUES
-    ('LosHours', 'Number', NULL, 0, N'length of stay in hours')
-  , ('LosDays', 'Number', NULL, 0, N'length of stay in days')
-  , ('Age', 'Number', NULL, 0, N'age in years')
-  , ('AgeDays', 'Number', NULL, 0, N'age in days')
-  , ('AdmWtG', 'Number', NULL, 0, N'admission weight in grams')
-  , ('MdcProcOrLevel', 'Number', NULL, 1, N'highest OR procedure level of a procedure in this MDC')
-  , ('DxTraumaSites', 'Number', NULL, 0, N'distinct significant trauma body sites (1-8) over PDx and SDx')
-  , ('ProcTraumaSites', 'Number', NULL, 1, N'distinct significant trauma procedure sites (A-J)')
-  , ('PdxPdc', 'Codes', 'DxPdc', 0, N'PDx is in the PDC')
-  , ('DxPdc', 'Codes', 'DxPdc', 0, N'PDx or an SDx is in the PDC')
-  , ('PdxMdc', 'Codes', NULL, 0, N'MDC of the PDx')
-  , ('PdxAx', 'Codes', 'DxAx', 0, N'PDx has the AX')
-  , ('SdxAx', 'Codes', 'DxAx', 0, N'an SDx has the AX')
-  , ('DxAx', 'Codes', 'DxAx', 0, N'PDx or an SDx has the AX')
-  , ('ProcPdc', 'Codes', 'ProcPdc', 0, N'a procedure is in the PDC')
-  , ('ProcAx', 'Codes', 'ProcAx', 0, N'a procedure has the AX')
-  , ('ProcSite', 'Codes', NULL, 1, N'a trauma procedure is in the site (A-J)')
-  , ('DischType', 'Codes', NULL, 0, N'discharge type (4 = transferred, 8 and 9 = died)')
-  , ('SdxAxCount', 'CountCodes', 'DxAx', 0, N'number of SDx with the AX')
-  , ('DxAxCount', 'CountCodes', 'DxAx', 0, N'number of diagnoses (PDx and SDx) with the AX')
-  , ('ProcAxCount', 'CountCodes', 'ProcAx', 0, N'number of procedures with the AX')
-  , ('AnyOrProc', 'None', NULL, 0, N'any OR procedure')
-  , ('NoAdmWt', 'None', NULL, 0, N'admission weight not given')
-  , ('PdxTrauma', 'None', NULL, 0, N'PDx is a trauma code (MDC 24 site table)')
-  , ('UnacceptableObCombination', 'None', NULL, 0, N'obstetric codes that may not be combined (manual 2.3 rule 3)')
-  , ('Else', 'None', NULL, 0, N'always true: last row of a section')
-) AS s (ConditionType, ArgKind, CodeSource, SourceMissing, Description)
-    ON t.ConditionType = s.ConditionType
-WHEN MATCHED AND (t.ArgKind <> s.ArgKind OR ISNULL(t.CodeSource, '') <> ISNULL(s.CodeSource, '')
-        OR t.SourceMissing <> s.SourceMissing OR t.Description <> s.Description) THEN
-    UPDATE SET ArgKind = s.ArgKind
-      , CodeSource = s.CodeSource
-      , SourceMissing = s.SourceMissing
-      , Description = s.Description
+    ('LosHours', 'Number', NULL, 0, N'length of stay in hours', NULL, NULL)
+  , ('LosDays', 'Number', NULL, 0, N'length of stay in days', NULL, NULL)
+  , ('Age', 'Number', NULL, 0, N'age in years', NULL, NULL)
+  , ('AgeDays', 'Number', NULL, 0, N'age in days', NULL, NULL)
+  , ('AdmWtG', 'Number', NULL, 0, N'admission weight in grams', NULL, NULL)
+  , ('MdcProcOrLevel', 'Number', NULL, 1, N'highest OR procedure level of a procedure in this MDC', NULL, NULL)
+  , ('DxTraumaSites', 'Number', NULL, 0, N'distinct significant trauma body sites (1-8) over PDx and SDx', NULL, NULL)
+  , ('ProcTraumaSites', 'Number', NULL, 1, N'distinct significant trauma procedure sites (A-J)', NULL, NULL)
+  , ('PdxPdc', 'Codes', 'DxPdc', 0, N'PDx is in the PDC', 'DxPdc', 'P')
+  , ('DxPdc', 'Codes', 'DxPdc', 0, N'PDx or an SDx is in the PDC', 'DxPdc', NULL)
+  , ('PdxMdc', 'Codes', NULL, 0, N'MDC of the PDx', 'PdxMdc', NULL)
+  , ('PdxAx', 'Codes', 'DxAx', 0, N'PDx has the AX', 'DxAx', 'P')
+  , ('SdxAx', 'Codes', 'DxAx', 0, N'an SDx has the AX', 'DxAx', 'S')
+  , ('DxAx', 'Codes', 'DxAx', 0, N'PDx or an SDx has the AX', 'DxAx', NULL)
+  , ('ProcPdc', 'Codes', 'ProcPdc', 0, N'a procedure is in the PDC', 'ProcPdc', NULL)
+  , ('ProcAx', 'Codes', 'ProcAx', 0, N'a procedure has the AX', 'ProcAx', NULL)
+  , ('ProcSite', 'Codes', NULL, 1, N'a trauma procedure is in the site (A-J)', NULL, NULL)
+  , ('DischType', 'Codes', NULL, 0, N'discharge type (4 = transferred, 8 and 9 = died)', 'DischType', NULL)
+  , ('SdxAxCount', 'CountCodes', 'DxAx', 0, N'number of SDx with the AX', 'DxAx', 'S')
+  , ('DxAxCount', 'CountCodes', 'DxAx', 0, N'number of diagnoses (PDx and SDx) with the AX', 'DxAx', NULL)
+  , ('ProcAxCount', 'CountCodes', 'ProcAx', 0, N'number of procedures with the AX', 'ProcAx', NULL)
+  , ('AnyOrProc', 'None', NULL, 0, N'any OR procedure', NULL, NULL)
+  , ('NoAdmWt', 'None', NULL, 0, N'admission weight not given', NULL, NULL)
+  , ('PdxTrauma', 'None', NULL, 0, N'PDx is a trauma code (MDC 24 site table)', NULL, NULL)
+  , ('UnacceptableObCombination', 'None', NULL, 0, N'obstetric codes that may not be combined (manual 2.3 rule 3)', NULL, NULL)
+  , ('Else', 'None', NULL, 0, N'always true: last row of a section', NULL, NULL)
+) AS source (ConditionType, ArgKind, CodeSource, SourceMissing, Description, FactType, ItemKind)
+    ON target.ConditionType = source.ConditionType
+WHEN MATCHED AND (target.ArgKind <> source.ArgKind OR ISNULL(target.CodeSource, '') <> ISNULL(source.CodeSource, '')
+        OR target.SourceMissing <> source.SourceMissing OR target.Description <> source.Description
+        OR ISNULL(target.FactType, '') <> ISNULL(source.FactType, '') OR ISNULL(target.ItemKind, '') <> ISNULL(source.ItemKind, '')) THEN
+    UPDATE SET ArgKind = source.ArgKind
+      , CodeSource = source.CodeSource
+      , SourceMissing = source.SourceMissing
+      , Description = source.Description
+      , FactType = source.FactType
+      , ItemKind = source.ItemKind
 WHEN NOT MATCHED BY TARGET THEN
-    INSERT (ConditionType, ArgKind, CodeSource, SourceMissing, Description)
-    VALUES (s.ConditionType, s.ArgKind, s.CodeSource, s.SourceMissing, s.Description)
+    INSERT (ConditionType, ArgKind, CodeSource, SourceMissing, Description, FactType, ItemKind)
+    VALUES (source.ConditionType, source.ArgKind, source.CodeSource, source.SourceMissing, source.Description, source.FactType, source.ItemKind)
 WHEN NOT MATCHED BY SOURCE THEN
     DELETE
 ;
 GO
+
 
 --=====================================================================================================
 --                                             drg FlowRule
@@ -401,4 +415,212 @@ GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_ProcedureMap_Icd9' AND object_id = OBJECT_ID('drg.ProcedureMap'))
     CREATE INDEX IX_ProcedureMap_Icd9 ON drg.ProcedureMap (ID_RuleVersion, Icd9)
+GO
+
+--=====================================================================================================
+--                                       drg FlowRuleConditionCode
+--=====================================================================================================
+-- Purpose:  The code list of each flowchart condition split into one row per code (4PA|4PB -> 2 rows),
+--           so the grouper matches claim facts to rules with an indexed join instead of string search.
+-- History:
+-- 2026-12-17  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('drg.FlowRuleConditionCode') IS NULL
+CREATE TABLE drg.FlowRuleConditionCode (
+    ID_RuleVersion      INT                             NOT NULL
+  , Mdc                 CHAR(2)                         NOT NULL
+  , Seq                 INT                             NOT NULL
+  , CondNo              TINYINT                         NOT NULL
+  , Code                VARCHAR(10)                     NOT NULL
+  , CONSTRAINT PK_FlowRuleConditionCode PRIMARY KEY CLUSTERED (ID_RuleVersion, Mdc, Seq, CondNo, Code)
+)
+GO
+
+--=====================================================================================================
+--                                             drg PcclRule
+--=====================================================================================================
+-- Purpose:  Annex C5 (CCL combination -> PCCL) with one column per position. A claim gets the highest
+--           PCCL of the rows its sorted CCL list meets or beats at every position (missing = 0).
+-- History:
+-- 2026-12-17  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('drg.PcclRule') IS NULL
+CREATE TABLE drg.PcclRule (
+    ID_RuleVersion      INT                             NOT NULL
+  , CclList             VARCHAR(20)                     NOT NULL
+  , Pccl                TINYINT                         NOT NULL
+  , Ccl1                TINYINT                         NOT NULL
+  , Ccl2                TINYINT                         NOT NULL
+  , Ccl3                TINYINT                         NOT NULL
+  , Ccl4                TINYINT                         NOT NULL
+  , Ccl5                TINYINT                         NOT NULL
+  , Ccl6                TINYINT                         NOT NULL
+  , CONSTRAINT PK_PcclRule              PRIMARY KEY CLUSTERED (ID_RuleVersion, CclList)
+)
+GO
+
+--=====================================================================================================
+--                                          drg GrouperMessage
+--=====================================================================================================
+-- Purpose:  Error and warning codes the grouper returns. 401-418 and 501-508 typed from the manual
+--           (Implementation Manual 10_2026, section 3.1, Tables 4 and 5); the manual's sha256 is pinned
+--           in config\sources.json so a new manual stops the pipeline until these are re-checked.
+--           9xx are this grouper's own (open rules, unpublished formula, outpatient).
+--           NeedsReview = the result may be wrong because PhilHealth did not publish what it needs.
+-- History:
+-- 2026-12-17  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('drg.GrouperMessage') IS NULL
+CREATE TABLE drg.GrouperMessage (
+    Code                SMALLINT                        NOT NULL
+  , MessageType         VARCHAR(10)                     NOT NULL
+  , Drg                 CHAR(5)                         NULL
+  , NeedsReview         BIT                             NOT NULL
+  , Description         NVARCHAR(200)                   NOT NULL
+  , Source              VARCHAR(50)                     NOT NULL
+  , CONSTRAINT PK_GrouperMessage        PRIMARY KEY CLUSTERED (Code)
+  , CONSTRAINT CK_GrouperMessage_Type   CHECK (MessageType IN ('Error', 'Warning'))
+)
+GO
+
+MERGE drg.GrouperMessage AS target
+USING (VALUES
+    (401, 'Error', '26509', 0, N'No primary diagnosis', 'Manual Table 4')
+  , (402, 'Error', '26509', 0, N'No data for sex, or sex is not M or F', 'Manual Table 4')
+  , (403, 'Error', '26539', 0, N'No date of birth, age could not be calculated', 'Manual Table 4')
+  , (404, 'Error', '26509', 0, N'Admission date and time missing or invalid', 'Manual Table 4')
+  , (406, 'Error', '26509', 0, N'Discharge date and time missing or invalid', 'Manual Table 4')
+  , (408, 'Error', '26509', 0, N'No discharge type, or discharge type not in the list', 'Manual Table 4')
+  , (409, 'Error', '26509', 0, N'No admission weight for a newborn (< 28 days old)', 'Manual Table 4')
+  , (411, 'Error', '26509', 0, N'Primary diagnosis is not a valid ICD-10 code', 'Manual Table 4')
+  , (412, 'Error', '26509', 0, N'Primary diagnosis is an external cause (V, W, X, Y)', 'Manual Table 4')
+  , (413, 'Error', '26519', 0, N'Primary diagnosis not acceptable for inpatients', 'Manual Table 4')
+  , (414, 'Error', '26509', 0, N'Primary diagnosis conflicts with age', 'Manual Table 4')
+  , (415, 'Error', '26509', 0, N'Primary diagnosis conflicts with sex', 'Manual Table 4')
+  , (416, 'Error', '26539', 0, N'Invalid age (below 0 or above 124 years)', 'Manual Table 4')
+  , (417, 'Error', '26509', 0, N'Length of stay error (discharge before admission)', 'Manual Table 4')
+  , (418, 'Error', '26509', 0, N'Admission weight below 0.3 kg for a newborn', 'Manual Table 4')
+  , (501, 'Warning', NULL, 0, N'Invalid secondary diagnosis, not used', 'Manual Table 5')
+  , (502, 'Warning', NULL, 0, N'Secondary diagnosis same as primary diagnosis, not used', 'Manual Table 5')
+  , (503, 'Warning', NULL, 0, N'Duplicate secondary diagnosis, not used', 'Manual Table 5')
+  , (504, 'Warning', NULL, 0, N'Secondary diagnosis conflicts with age, not used', 'Manual Table 5')
+  , (505, 'Warning', NULL, 0, N'Secondary diagnosis conflicts with sex, not used', 'Manual Table 5')
+  , (506, 'Warning', NULL, 0, N'Invalid procedure, not used', 'Manual Table 5')
+  , (507, 'Warning', NULL, 0, N'Duplicate procedure, not used', 'Manual Table 5')
+  , (508, 'Warning', NULL, 0, N'Procedure conflicts with sex, not used', 'Manual Table 5')
+  , (901, 'Warning', NULL, 1, N'A flowchart rule needs a table PhilHealth does not publish (OR procedure level or trauma procedure site); result not guessed', 'PH-DRG')
+  , (902, 'Warning', NULL, 1, N'More than 6 CCs: PCCL taken from the first 6, the manual formula (Appendix C6) is not published', 'PH-DRG')
+  , (903, 'Warning', NULL, 0, N'Outpatient (LOS 2 to 24 hours): MDC 28, outside the Philippine DRGs, not paid', 'PH-DRG')
+  , (904, 'Warning', NULL, 1, N'Primary diagnosis sits in more than one MDC for this sex; lowest MDC used', 'PH-DRG')
+  , (905, 'Warning', NULL, 0, N'Procedure extension code invalid, defaulted to the 5-digit code (manual 2.2.1 3.b.v)', 'PH-DRG')
+  , (909, 'Error', NULL, 0, N'No active rule version for the discharge date', 'PH-DRG')
+  , (910, 'Error', NULL, 1, N'No flowchart rule matched', 'PH-DRG')
+  , (911, 'Error', NULL, 0, N'Claim is not a JSON object', 'PH-DRG')
+) AS source (Code, MessageType, Drg, NeedsReview, Description, Source)
+    ON target.Code = source.Code
+WHEN MATCHED AND (target.MessageType <> source.MessageType OR ISNULL(target.Drg, '') <> ISNULL(source.Drg, '')
+        OR target.NeedsReview <> source.NeedsReview OR target.Description <> source.Description OR target.Source <> source.Source) THEN
+    UPDATE SET MessageType = source.MessageType
+      , Drg = source.Drg
+      , NeedsReview = source.NeedsReview
+      , Description = source.Description
+      , Source = source.Source
+WHEN NOT MATCHED BY TARGET THEN
+    INSERT (Code, MessageType, Drg, NeedsReview, Description, Source)
+    VALUES (source.Code, source.MessageType, source.Drg, source.NeedsReview, source.Description, source.Source)
+WHEN NOT MATCHED BY SOURCE THEN
+    DELETE
+;
+GO
+
+--=====================================================================================================
+--                                          drg DischargeType
+--=====================================================================================================
+-- Purpose:  Claim disposition (the CF2 / CF5 choices) to the discharge type number the Annex B
+--           flowcharts test. The charts only test 4 (transferred) and 8 / 9 (died, always together),
+--           so only TRANSFERRED and EXPIRED change a result.
+-- History:
+-- 2026-12-17  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('drg.DischargeType') IS NULL
+CREATE TABLE drg.DischargeType (
+    Disposition         VARCHAR(20)                     NOT NULL
+  , DischType           CHAR(1)                         NOT NULL
+  , CONSTRAINT PK_DischargeType         PRIMARY KEY CLUSTERED (Disposition)
+)
+GO
+
+MERGE drg.DischargeType AS target
+USING (VALUES
+    ('IMPROVED', '1')
+  , ('RECOVERED', '1')
+  , ('HAMA', '2')
+  , ('ABSCONDED', '3')
+  , ('TRANSFERRED', '4')
+  , ('EXPIRED', '9')
+) AS source (Disposition, DischType)
+    ON target.Disposition = source.Disposition
+WHEN MATCHED AND target.DischType <> source.DischType THEN
+    UPDATE SET DischType = source.DischType
+WHEN NOT MATCHED BY TARGET THEN
+    INSERT (Disposition, DischType) VALUES (source.Disposition, source.DischType)
+WHEN NOT MATCHED BY SOURCE THEN
+    DELETE
+;
+GO
+
+--=====================================================================================================
+--                                          drg ObstetricCode
+--=====================================================================================================
+-- Purpose:  Code groups for the unacceptable obstetric combination (manual 2.3 rule 3, pages 25-26),
+--           ICD-10 without dots, CodeFrom <= code <= CodeTo:
+--             DeliveryDx  O60-O84            NoDeliveryPdx  abortion O00-O08, false labour O47,
+--             VaginalDx   O80.0-O80.1, O80.8-O81.5, O83.0-O83.2, O84.0-O84.1      antenatal Z34-Z36,
+--             CesareanDx  O82.0-O82.2, O82.8-O82.9, O84.2                         postpartum Z39
+--             VaginalRvs  59409, 59411       CesareanRvs  59513, 59514, 59525, 59620
+--           Unacceptable = a delivery code with a no-delivery PDx, a vaginal delivery RVS without a
+--           vaginal delivery code, or a cesarean RVS without a cesarean delivery code.
+-- History:
+-- 2026-12-17  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('drg.ObstetricCode') IS NULL
+CREATE TABLE drg.ObstetricCode (
+    CodeGroup           VARCHAR(20)                     NOT NULL
+  , CodeFrom            VARCHAR(10)                     NOT NULL
+  , CodeTo              VARCHAR(10)                     NOT NULL
+  , CONSTRAINT PK_ObstetricCode         PRIMARY KEY CLUSTERED (CodeGroup, CodeFrom)
+  , CONSTRAINT CK_ObstetricCode_Group   CHECK (CodeGroup IN ('DeliveryDx', 'NoDeliveryPdx', 'VaginalDx', 'CesareanDx', 'VaginalRvs', 'CesareanRvs'))
+)
+GO
+
+MERGE drg.ObstetricCode AS target
+USING (VALUES
+    ('DeliveryDx', 'O60', 'O84Z')
+  , ('NoDeliveryPdx', 'O00', 'O08Z')
+  , ('NoDeliveryPdx', 'O47', 'O47Z')
+  , ('NoDeliveryPdx', 'Z34', 'Z36Z')
+  , ('NoDeliveryPdx', 'Z39', 'Z39Z')
+  , ('VaginalDx', 'O800', 'O801Z')
+  , ('VaginalDx', 'O808', 'O815Z')
+  , ('VaginalDx', 'O830', 'O832Z')
+  , ('VaginalDx', 'O840', 'O841Z')
+  , ('CesareanDx', 'O820', 'O822Z')
+  , ('CesareanDx', 'O828', 'O829Z')
+  , ('CesareanDx', 'O842', 'O842Z')
+  , ('VaginalRvs', '59409', '59409')
+  , ('VaginalRvs', '59411', '59411')
+  , ('CesareanRvs', '59513', '59513')
+  , ('CesareanRvs', '59514', '59514')
+  , ('CesareanRvs', '59525', '59525')
+  , ('CesareanRvs', '59620', '59620')
+) AS source (CodeGroup, CodeFrom, CodeTo)
+    ON target.CodeGroup = source.CodeGroup
+        AND target.CodeFrom = source.CodeFrom
+WHEN MATCHED AND target.CodeTo <> source.CodeTo THEN
+    UPDATE SET CodeTo = source.CodeTo
+WHEN NOT MATCHED BY TARGET THEN
+    INSERT (CodeGroup, CodeFrom, CodeTo) VALUES (source.CodeGroup, source.CodeFrom, source.CodeTo)
+WHEN NOT MATCHED BY SOURCE THEN
+    DELETE
+;
 GO

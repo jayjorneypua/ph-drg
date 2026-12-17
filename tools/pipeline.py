@@ -99,6 +99,12 @@ def pick_files(fetched: Dict[str, List[Any]]) -> Dict[str, Dict[str, Any]]:
             f"Annex B changed ({picked['annex_b']['path'].name}, sha256 {picked['annex_b']['sha'][:12]}...) since "
             f"data/flow_rules.csv was typed from it (sha256 {typed_from[:12]}...): review the flowcharts, update "
             "flow_rules.csv, then set flow_rules.annex_b_sha256 in config/sources.json")
+    manual_typed_from = CONFIG["files"]["flow_rules"]["manual_sha256"]
+    if "manual" in picked and picked["manual"]["sha"] != manual_typed_from:
+        raise RuntimeError(
+            f"manual changed ({picked['manual']['path'].name}): re-check the error and warning codes in "
+            "db/04_drg_tables.sql (drg.GrouperMessage, from manual Tables 4 and 5), then set "
+            "flow_rules.manual_sha256 in config/sources.json")
     return picked
 
 
