@@ -1108,13 +1108,17 @@ AS BEGIN
     FROM #Claim AS claim
     CROSS APPLY (
         SELECT CASE
-                WHEN COUNT(*) = 1 THEN MIN(drg_row.Drg)
-                ELSE COALESCE(NULLIF(MIN(CASE WHEN RIGHT(drg_row.Drg, 1) <> '9' AND CAST(RIGHT(drg_row.Drg, 1) AS INT) >= claim.Pccl THEN drg_row.Drg ELSE '~' END), '~')
-                            , NULLIF(MAX(CASE WHEN RIGHT(drg_row.Drg, 1) <> '9' THEN drg_row.Drg ELSE '' END), ''))
+                WHEN COUNT(*) = 1 THEN MIN(dc_drg.Drg)
+                ELSE COALESCE(NULLIF(MIN(dc_drg.AtOrAbovePccl), '~'), NULLIF(MAX(dc_drg.WithLevel), ''))
             END AS Drg
-        FROM drg.Drg AS drg_row
-        WHERE drg_row.ID_RuleVersion = claim.ID_RuleVersion
-            AND drg_row.Dc = claim.Dc
+        FROM (
+            SELECT drg_row.Drg
+              , CASE WHEN RIGHT(drg_row.Drg, 1) <> '9' AND CAST(RIGHT(drg_row.Drg, 1) AS INT) >= claim.Pccl THEN drg_row.Drg ELSE '~' END AS AtOrAbovePccl
+              , CASE WHEN RIGHT(drg_row.Drg, 1) <> '9' THEN drg_row.Drg ELSE '' END AS WithLevel
+            FROM drg.Drg AS drg_row
+            WHERE drg_row.ID_RuleVersion = claim.ID_RuleVersion
+                AND drg_row.Dc = claim.Dc
+        ) AS dc_drg
     ) AS drg_pick
     WHERE claim.IsDone = 0
         AND claim.Dc IS NOT NULL
