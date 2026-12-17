@@ -1109,11 +1109,11 @@ AS BEGIN
     CROSS APPLY (
         SELECT CASE
                 WHEN COUNT(*) = 1 THEN MIN(dc_drg.Drg)
-                ELSE COALESCE(NULLIF(MIN(dc_drg.AtOrAbovePccl), '~'), NULLIF(MAX(dc_drg.WithLevel), ''))
+                ELSE COALESCE(NULLIF(MIN(dc_drg.AtOrAbovePccl), 'ZZZZZ'), NULLIF(MAX(dc_drg.WithLevel), ''))
             END AS Drg
         FROM (
             SELECT drg_row.Drg
-              , CASE WHEN RIGHT(drg_row.Drg, 1) <> '9' AND CAST(RIGHT(drg_row.Drg, 1) AS INT) >= claim.Pccl THEN drg_row.Drg ELSE '~' END AS AtOrAbovePccl
+              , CASE WHEN RIGHT(drg_row.Drg, 1) <> '9' AND CAST(RIGHT(drg_row.Drg, 1) AS INT) >= claim.Pccl THEN drg_row.Drg ELSE 'ZZZZZ' END AS AtOrAbovePccl
               , CASE WHEN RIGHT(drg_row.Drg, 1) <> '9' THEN drg_row.Drg ELSE '' END AS WithLevel
             FROM drg.Drg AS drg_row
             WHERE drg_row.ID_RuleVersion = claim.ID_RuleVersion
