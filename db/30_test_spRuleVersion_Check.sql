@@ -7,6 +7,7 @@
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the procedure.
 -- 2026-12-17  Jay Jorney Pua          Added the flowchart rule checks (section 4).
+-- 2026-12-17  Jay Jorney Pua          Added the MDC 24 trauma site checks.
 --=====================================================================================================
 CREATE OR ALTER PROCEDURE test.spRuleVersion_Check
     @ID_RuleVersion     INT
@@ -39,12 +40,13 @@ AS BEGIN
         UNION ALL SELECT 'PcclTable', ID_RuleVersion, COUNT(*) FROM drg.PcclTable GROUP BY ID_RuleVersion
         UNION ALL SELECT 'Drg', ID_RuleVersion, COUNT(*) FROM drg.Drg GROUP BY ID_RuleVersion
         UNION ALL SELECT 'FlowRule', ID_RuleVersion, COUNT(*) FROM drg.FlowRule GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'TraumaSite', ID_RuleVersion, COUNT(*) FROM drg.TraumaSite GROUP BY ID_RuleVersion
     )
     , table_names AS
     (
         SELECT TableName FROM (VALUES ('Diagnosis'), ('ProcedureMap'), ('ProcedurePdc'), ('DiagnosisPdc'), ('DiagnosisAx')
             , ('ProcedureAx'), ('DaggerAsterisk'), ('CcExclusion'), ('CcRow'), ('DcColumn'), ('CclMatrix'), ('PcclTable'), ('Drg')
-            , ('FlowRule')) AS t (TableName)
+            , ('FlowRule'), ('TraumaSite')) AS t (TableName)
     )
     , compared AS
     (
@@ -151,6 +153,18 @@ AS BEGIN
     FROM drg.Drg AS g
     WHERE g.ID_RuleVersion = @ID_RuleVersion
         AND NOT EXISTS (SELECT 1 FROM drg.DcColumn AS c WHERE c.ID_RuleVersion = g.ID_RuleVersion AND c.Dc = g.Dc)
+
+    -- MDC 24 trauma sites: every significant body site 1-8 must have codes, else the multiple trauma rule breaks
+    INSERT INTO @Result SELECT 'TraumaSite_EverySiteHasCodes', 'Error', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(CAST(s.Site AS VARCHAR(MAX)), ', '), ''), 1000)
+    FROM (VALUES (1), (2), (3), (4), (5), (6), (7), (8)) AS s (Site)
+    WHERE NOT EXISTS (SELECT 1 FROM drg.TraumaSite AS t WHERE t.ID_RuleVersion = @ID_RuleVersion AND t.Site = s.Site)
+
+    INSERT INTO @Result SELECT 'TraumaSite_NotInA1', 'Warning', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(CAST(t.Icd10 AS VARCHAR(MAX)), ', '), ''), 1000)
+    FROM drg.TraumaSite AS t
+    WHERE t.ID_RuleVersion = @ID_RuleVersion
+        AND NOT EXISTS (SELECT 1 FROM drg.Diagnosis AS d WHERE d.ID_RuleVersion = t.ID_RuleVersion AND d.Icd10 = t.Icd10)
 
     -- 3. official values from the PH-DRG Implementation Manual (May 2026)
     INSERT INTO @Result SELECT 'Manual363_CcRowI500Is21', 'Error'

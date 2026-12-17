@@ -10,7 +10,8 @@ PhilHealth's own grouper is internal. Billing systems need the same DRG answer b
 ## How it works
 1. Fetch: crawls PhilHealth pages, finds files by name pattern (config/sources.json), HTTPS + philhealth.gov.ph only, 3 retries
 2. Verify: real PDF/xlsx by file header, size, sha256; saved to data/raw, never overwritten
-3. Load: Annex B (PDF tables) + Annex C (14 sheets) + flow_rules.csv as raw text into annex.*, one transaction per version
+3. Load: Annex B (diagnosis to PDC, MDC 24 trauma sites) + Annex C (14 sheets) + flow_rules.csv as raw text into annex.*,
+   one transaction per version. Annex B's ICD-9-CM and AX tables are not read: all their rows are in Annex C B1/B2/B3
 4. Build: drg.spRuleVersion_Build types and cleans into drg.*, one transaction
 5. Check: test.spRuleVersion_Check (row counts vs previous version, duplicates, structure, official manual values,
    flowchart rules: every condition parses, every PDC/AX code exists in Annex B/C, every DC/DRG exists in D1)
@@ -63,5 +64,5 @@ deploy rerunnable. The three source files in data\ are committed so CI has them.
 - Same-day DCs 0620, 0622, 0625 cannot be reached (24 h minimum stay)
 
 ## Next
-Grouper engine (C#, rules in memory; needs the MDC 24 trauma site table from Annex B pp 359-374 loaded), POST /group API with execute-only role,
+Grouper engine (C#, rules in memory), POST /group API with execute-only role,
 API keys, rate limits, audit log saved before reply, load test.

@@ -49,6 +49,24 @@ CREATE TABLE annex.B_PdxPdc (
 GO
 
 --=====================================================================================================
+--                                          annex B_TraumaSite
+--=====================================================================================================
+-- Purpose:  Annex B PDF, MDC 24 table 'Code Site Desc': trauma diagnosis (ICD-10) to body site
+--           1-8 (0 = trauma, not significant). Used by the multiple trauma rule.
+-- History:
+-- 2026-12-17  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('annex.B_TraumaSite') IS NULL
+CREATE TABLE annex.B_TraumaSite (
+    ID_RuleVersion      INT                             NOT NULL
+  , Icd10               VARCHAR(20)                     NOT NULL
+  , Site                VARCHAR(5)                      NOT NULL
+  , PdfPage             INT                             NOT NULL
+  , CONSTRAINT PK_B_TraumaSite          PRIMARY KEY CLUSTERED (ID_RuleVersion, Icd10)
+)
+GO
+
+--=====================================================================================================
 --                                              annex C_A1
 --=====================================================================================================
 -- Purpose:  Annex C A1: acceptable diagnoses (ICD-10), PDx flag, sex, ages, MDC. Raw text, exactly as

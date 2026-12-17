@@ -103,17 +103,20 @@ def pick_files(fetched: Dict[str, List[Any]]) -> Dict[str, Dict[str, Any]]:
 
 
 def load_version(con: pyodbc.Connection, version: int, files: Dict[str, Dict[str, Any]],
-                 rows_b: List[Any], tables_c: Dict[str, List[Any]], rows_flow: List[Any]) -> int:
+                 rows_b: List[Any], sites_b: List[Any], tables_c: Dict[str, List[Any]], rows_flow: List[Any]) -> int:
     """All annex rows of one version in one transaction. Returns rows inserted."""
     cur = con.cursor()
     cur.fast_executemany = True
     total = 0
     try:
-        for table in ["B_PdxPdc", "SourceFile", "FlowRule"] + list(ANNEX_C_COLUMNS):
+        for table in ["B_PdxPdc", "B_TraumaSite", "SourceFile", "FlowRule"] + list(ANNEX_C_COLUMNS):
             cur.execute(f"DELETE FROM annex.{table} WHERE ID_RuleVersion = ?", version)
         cur.executemany("INSERT INTO annex.B_PdxPdc (ID_RuleVersion, Mdc, Icd10, Pdc, PdfPage) VALUES (?, ?, ?, ?, ?)",
                         [(version,) + tuple(r) for r in rows_b])
         total += len(rows_b)
+        cur.executemany("INSERT INTO annex.B_TraumaSite (ID_RuleVersion, Icd10, Site, PdfPage) VALUES (?, ?, ?, ?)",
+                        [(version,) + tuple(r) for r in sites_b])
+        total += len(sites_b)
         cur.executemany(f"INSERT INTO annex.FlowRule (ID_RuleVersion, RowNum, {FLOW_RULE_COLUMNS}) VALUES ({', '.join(['?'] * 10)})",
                         [[version] + r for r in rows_flow])
         total += len(rows_flow)
@@ -188,9 +191,9 @@ def main() -> int:
 
         with run.step("ExtractAnnexB") as s:
             import extract_annex_b
-            rows_b = extract_annex_b.extract(files["annex_b"]["path"])
-            s.rows = len(rows_b)
-        log(f"annex B: {len(rows_b)} diagnosis rows")
+            rows_b, sites_b = extract_annex_b.extract(files["annex_b"]["path"])
+            s.rows = len(rows_b) + len(sites_b)
+        log(f"annex B: {len(rows_b)} diagnosis rows, {len(sites_b)} trauma site rows")
 
         with run.step("ExtractAnnexC") as s:
             import extract_annex_c
@@ -205,7 +208,7 @@ def main() -> int:
         log(f"flow rules: {len(rows_flow)} rows")
 
         with run.step("Load") as s:
-            s.rows = load_version(work, run.rule_version, files, rows_b, tables_c, rows_flow)
+            s.rows = load_version(work, run.rule_version, files, rows_b, sites_b, tables_c, rows_flow)
 
         with run.step("Build"):
             ctl.cursor().execute("EXEC drg.spRuleVersion_Build @ID_RuleVersion = ?", run.rule_version)

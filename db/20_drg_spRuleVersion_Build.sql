@@ -13,6 +13,7 @@
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the procedure.
 -- 2026-12-17  Jay Jorney Pua          Added drg.FlowRule and drg.FlowRuleCondition.
+-- 2026-12-17  Jay Jorney Pua          Added drg.TraumaSite.
 --=====================================================================================================
 CREATE OR ALTER PROCEDURE drg.spRuleVersion_Build
     @ID_RuleVersion     INT
@@ -38,6 +39,7 @@ AS BEGIN
         DELETE FROM drg.Drg WHERE ID_RuleVersion = @ID_RuleVersion
         DELETE FROM drg.Combination WHERE ID_RuleVersion = @ID_RuleVersion
         DELETE FROM drg.ErrorCode WHERE ID_RuleVersion = @ID_RuleVersion
+        DELETE FROM drg.TraumaSite WHERE ID_RuleVersion = @ID_RuleVersion
         DELETE FROM drg.FlowRuleCondition WHERE ID_RuleVersion = @ID_RuleVersion
         DELETE FROM drg.FlowRule WHERE ID_RuleVersion = @ID_RuleVersion
 
@@ -99,6 +101,12 @@ AS BEGIN
         SELECT @ID_RuleVersion, Mdc, Icd10, Pdc
         FROM annex.B_PdxPdc
         WHERE ID_RuleVersion = @ID_RuleVersion
+
+        INSERT INTO drg.TraumaSite (ID_RuleVersion, Icd10, Site)
+        SELECT @ID_RuleVersion, Icd10, TRY_CAST(Site AS TINYINT)
+        FROM annex.B_TraumaSite
+        WHERE ID_RuleVersion = @ID_RuleVersion
+            AND TRY_CAST(Site AS TINYINT) BETWEEN 0 AND 8
 
         INSERT INTO drg.DiagnosisAx (ID_RuleVersion, Icd10, Ax)
         SELECT DISTINCT @ID_RuleVersion, Icd10, MedicalAx

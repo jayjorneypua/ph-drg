@@ -262,6 +262,24 @@ CREATE TABLE drg.ErrorCode (
 GO
 
 --=====================================================================================================
+--                                            drg TraumaSite
+--=====================================================================================================
+-- Purpose:  Trauma diagnoses (MDC 24) with their body site: 1 head, 2 chest, 3 abdominal, 4 kidney,
+--           5 urinary system, 6 pelvis or spine, 7 upper limb, 8 lower limb, 0 not significant.
+-- History:
+-- 2026-12-17  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('drg.TraumaSite') IS NULL
+CREATE TABLE drg.TraumaSite (
+    ID_RuleVersion      INT                             NOT NULL
+  , Icd10               VARCHAR(10)                     NOT NULL
+  , Site                TINYINT                         NOT NULL
+  , CONSTRAINT PK_TraumaSite            PRIMARY KEY CLUSTERED (ID_RuleVersion, Icd10)
+  , CONSTRAINT CK_TraumaSite_Site       CHECK (Site BETWEEN 0 AND 8)
+)
+GO
+
+--=====================================================================================================
 --                                           drg ConditionType
 --=====================================================================================================
 -- Purpose:  The condition types a flowchart rule may use: the contract between data\flow_rules.csv and
