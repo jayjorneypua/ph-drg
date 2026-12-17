@@ -16,6 +16,7 @@ jobs:
       PHDRG_ADMIN_USER: sa
       PHDRG_ADMIN_PWD: Ci_Passw0rd_123
       PHDRG_LOADER_PWD: Ci_Loader_Passw0rd_456
+      PHDRG_API_PWD: Ci_Api_Passw0rd_789
 
     steps:
       - uses: actions/checkout@v5
@@ -53,6 +54,16 @@ jobs:
           echo "$output"
           echo "$output" | grep -q "checks: .* 0 errors"
           echo "$output" | grep -q "done: version 1 is active"
+
+      - name: grouper passes the official test cases as the execute-only api login
+        run: python tools/test_grouper.py
+
+      - name: api login cannot read tables
+        run: |
+          if docker exec sql /opt/mssql-tools18/bin/sqlcmd -S localhost -U phdrg_api -P "$PHDRG_API_PWD" -C -d PhDrg -b -Q "SELECT TOP 1 1 FROM drg.Drg"; then
+            echo "phdrg_api should not be able to read drg.Drg"
+            exit 1
+          fi
 
       - name: second run changes nothing
         run: |

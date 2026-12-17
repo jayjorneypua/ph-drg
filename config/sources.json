@@ -12,6 +12,7 @@
     "annex_c": {"pattern": "(?i)annex[ _-]*c.*(clinical|code).*\\.xlsx$", "kind": "xlsx"},
     "manual":  {"pattern": "(?i)implementation[ _-]*manual.*\\.pdf$", "kind": "pdf"},
     "flow_rules": {"pattern": "^flow_rules\\.csv$", "kind": "csv", "local": true,
-                   "annex_b_sha256": "438197f8b2b8fb44abb5557c993c8b6b19ee6089fcab35fca6f1a2f9c872438b"}
+                   "annex_b_sha256": "438197f8b2b8fb44abb5557c993c8b6b19ee6089fcab35fca6f1a2f9c872438b",
+                   "manual_sha256": "a0c2dc7ebc93b85619e73ac44563cc5a4d2a6c5cf8c93b9aad80dfefc3d3306f"}
   }
 }

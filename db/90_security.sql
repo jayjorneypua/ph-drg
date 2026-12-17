@@ -22,3 +22,10 @@ GRANT EXECUTE ON SCHEMA::test TO pipeline_loader
 GO
 GRANT SELECT ON SCHEMA::pipeline TO pipeline_loader
 GO
+
+-- the API login: runs the grouper and nothing else (the proc reads the tables through ownership chaining)
+IF DATABASE_PRINCIPAL_ID('grouper_api') IS NULL
+    CREATE ROLE grouper_api AUTHORIZATION dbo
+GO
+GRANT EXECUTE ON OBJECT::drg.spClaim_Group TO grouper_api
+GO

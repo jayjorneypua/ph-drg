@@ -20,6 +20,7 @@ RAW: pathlib.Path = DATA / "raw"
 DB_DIR: pathlib.Path = ROOT / "db"
 CONFIG: Dict[str, Any] = json.loads((ROOT / "config" / "sources.json").read_text(encoding="utf-8"))
 LOADER_LOGIN: str = "phdrg_loader"
+API_LOGIN: str = "phdrg_api"
 MAGIC: Dict[str, bytes] = {"pdf": b"%PDF", "xlsx": b"PK\x03\x04", "csv": b"Mdc,"}
 
 
@@ -77,6 +78,11 @@ def connect(server: str, database: str, identity: str, autocommit: bool = False)
         if not password:
             raise RuntimeError("PHDRG_LOADER_PWD is not set")
         auth = f"UID={LOADER_LOGIN};PWD={{{password}}};"
+    elif identity == "api":
+        password = os.environ.get("PHDRG_API_PWD")
+        if not password:
+            raise RuntimeError("PHDRG_API_PWD is not set")
+        auth = f"UID={API_LOGIN};PWD={{{password}}};"
     elif identity == "admin":
         user, password = os.environ.get("PHDRG_ADMIN_USER"), os.environ.get("PHDRG_ADMIN_PWD")
         auth = f"UID={user};PWD={{{password}}};" if user and password else "Trusted_Connection=yes;"

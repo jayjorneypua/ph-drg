@@ -14,6 +14,7 @@
 -- 2026-12-17  Jay Jorney Pua          Created the procedure.
 -- 2026-12-17  Jay Jorney Pua          Added drg.FlowRule and drg.FlowRuleCondition.
 -- 2026-12-17  Jay Jorney Pua          Added drg.TraumaSite.
+-- 2026-12-17  Jay Jorney Pua          Added drg.FlowRuleConditionCode and drg.PcclRule for the grouper.
 --=====================================================================================================
 CREATE OR ALTER PROCEDURE drg.spRuleVersion_Build
     @ID_RuleVersion     INT
@@ -40,7 +41,9 @@ AS BEGIN
         DELETE FROM drg.Combination WHERE ID_RuleVersion = @ID_RuleVersion
         DELETE FROM drg.ErrorCode WHERE ID_RuleVersion = @ID_RuleVersion
         DELETE FROM drg.TraumaSite WHERE ID_RuleVersion = @ID_RuleVersion
+        DELETE FROM drg.FlowRuleConditionCode WHERE ID_RuleVersion = @ID_RuleVersion
         DELETE FROM drg.FlowRuleCondition WHERE ID_RuleVersion = @ID_RuleVersion
+        DELETE FROM drg.PcclRule WHERE ID_RuleVersion = @ID_RuleVersion
         DELETE FROM drg.FlowRule WHERE ID_RuleVersion = @ID_RuleVersion
 
         ;WITH ranked AS
@@ -239,6 +242,26 @@ AS BEGIN
 
         ;WITH ranked AS
         (
+            SELECT CONCAT_WS(',', Ccl1, Ccl2, Ccl3, Ccl4, Ccl5, Ccl6) AS CclList
+              , TRY_CAST(Pccl AS TINYINT) AS Pccl
+              , ISNULL(TRY_CAST(Ccl1 AS TINYINT), 0) AS Ccl1
+              , ISNULL(TRY_CAST(Ccl2 AS TINYINT), 0) AS Ccl2
+              , ISNULL(TRY_CAST(Ccl3 AS TINYINT), 0) AS Ccl3
+              , ISNULL(TRY_CAST(Ccl4 AS TINYINT), 0) AS Ccl4
+              , ISNULL(TRY_CAST(Ccl5 AS TINYINT), 0) AS Ccl5
+              , ISNULL(TRY_CAST(Ccl6 AS TINYINT), 0) AS Ccl6
+              , ROW_NUMBER() OVER (PARTITION BY CONCAT_WS(',', Ccl1, Ccl2, Ccl3, Ccl4, Ccl5, Ccl6) ORDER BY RowNum) AS RowRank
+            FROM annex.C_C5
+            WHERE ID_RuleVersion = @ID_RuleVersion
+                AND TRY_CAST(Pccl AS TINYINT) IS NOT NULL
+        )
+        INSERT INTO drg.PcclRule (ID_RuleVersion, CclList, Pccl, Ccl1, Ccl2, Ccl3, Ccl4, Ccl5, Ccl6)
+        SELECT @ID_RuleVersion, CclList, Pccl, Ccl1, Ccl2, Ccl3, Ccl4, Ccl5, Ccl6
+        FROM ranked
+        WHERE RowRank = 1
+
+        ;WITH ranked AS
+        (
             SELECT Drg
               , DrgName
               , DrgType
@@ -382,6 +405,19 @@ AS BEGIN
           , LEFT(COALESCE(Codes, UnknownArg), 200)
           , Number
         FROM typed
+
+        INSERT INTO drg.FlowRuleConditionCode (ID_RuleVersion, Mdc, Seq, CondNo, Code)
+        SELECT DISTINCT rule_condition.ID_RuleVersion
+          , rule_condition.Mdc
+          , rule_condition.Seq
+          , rule_condition.CondNo
+          , LEFT(TRIM(split_code.value), 10)
+        FROM drg.FlowRuleCondition AS rule_condition
+        JOIN drg.ConditionType AS condition_type ON condition_type.ConditionType = rule_condition.ConditionType
+        CROSS APPLY STRING_SPLIT(rule_condition.Codes, '|') AS split_code
+        WHERE rule_condition.ID_RuleVersion = @ID_RuleVersion
+            AND condition_type.ArgKind IN ('Codes', 'CountCodes')
+            AND TRIM(split_code.value) <> ''
 
         UPDATE r
         SET IsOpen = 1
