@@ -517,7 +517,7 @@ AS BEGIN
     INSERT INTO #Message (ClaimNo, Code, Detail)
     SELECT claim.ClaimNo
       , 904
-      , CONCAT(claim.Pdx, N' is in MDC ', STRING_AGG(diagnosis.Mdc, N', ') WITHIN GROUP (ORDER BY diagnosis.Mdc))
+      , CONCAT(claim.Pdx, N' is in MDC ', STRING_AGG(diagnosis.Mdc, ', ') WITHIN GROUP (ORDER BY diagnosis.Mdc))
     FROM #Claim AS claim
     JOIN drg.Diagnosis AS diagnosis ON diagnosis.ID_RuleVersion = claim.ID_RuleVersion
         AND diagnosis.Icd10 = claim.Pdx
