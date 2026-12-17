@@ -330,14 +330,19 @@ AS BEGIN
     FROM #Claim AS claim
     OUTER APPLY (
         SELECT COUNT(*) AS CodeRows
-          , ISNULL(SUM(CASE WHEN diagnosis.AcceptablePdx = 1 THEN 1 ELSE 0 END), 0) AS AcceptableRows
-          , ISNULL(SUM(CASE WHEN (diagnosis.MinAge IS NULL OR claim.Age >= diagnosis.MinAge)
-                                AND (diagnosis.MaxAge IS NULL OR claim.Age <= diagnosis.MaxAge)
-                                AND (ISNULL(diagnosis.MinAgeDays, 0) = 0 OR claim.AgeDays >= diagnosis.MinAgeDays) THEN 1 ELSE 0 END), 0) AS AgeFitRows
-          , ISNULL(SUM(CASE WHEN diagnosis.Sex IS NULL OR diagnosis.Sex = claim.Sex THEN 1 ELSE 0 END), 0) AS SexFitRows
-        FROM drg.Diagnosis AS diagnosis
-        WHERE diagnosis.ID_RuleVersion = claim.ID_RuleVersion
-            AND diagnosis.Icd10 = claim.PdxOriginal
+          , ISNULL(SUM(diagnosis_fit.IsAcceptable), 0) AS AcceptableRows
+          , ISNULL(SUM(diagnosis_fit.IsAgeFit), 0) AS AgeFitRows
+          , ISNULL(SUM(diagnosis_fit.IsSexFit), 0) AS SexFitRows
+        FROM (
+            SELECT CASE WHEN diagnosis.AcceptablePdx = 1 THEN 1 ELSE 0 END AS IsAcceptable
+              , CASE WHEN (diagnosis.MinAge IS NULL OR claim.Age >= diagnosis.MinAge)
+                        AND (diagnosis.MaxAge IS NULL OR claim.Age <= diagnosis.MaxAge)
+                        AND (ISNULL(diagnosis.MinAgeDays, 0) = 0 OR claim.AgeDays >= diagnosis.MinAgeDays) THEN 1 ELSE 0 END AS IsAgeFit
+              , CASE WHEN diagnosis.Sex IS NULL OR diagnosis.Sex = claim.Sex THEN 1 ELSE 0 END AS IsSexFit
+            FROM drg.Diagnosis AS diagnosis
+            WHERE diagnosis.ID_RuleVersion = claim.ID_RuleVersion
+                AND diagnosis.Icd10 = claim.PdxOriginal
+        ) AS diagnosis_fit
     ) AS pdx_check
     OUTER APPLY (
         SELECT MIN(error_check.Code) AS Code
@@ -375,13 +380,17 @@ AS BEGIN
     JOIN #Claim AS claim ON claim.ClaimNo = diagnosis_row.ClaimNo
     OUTER APPLY (
         SELECT COUNT(*) AS CodeRows
-          , ISNULL(SUM(CASE WHEN (diagnosis.MinAge IS NULL OR claim.Age >= diagnosis.MinAge)
-                                AND (diagnosis.MaxAge IS NULL OR claim.Age <= diagnosis.MaxAge)
-                                AND (ISNULL(diagnosis.MinAgeDays, 0) = 0 OR claim.AgeDays >= diagnosis.MinAgeDays) THEN 1 ELSE 0 END), 0) AS AgeFitRows
-          , ISNULL(SUM(CASE WHEN diagnosis.Sex IS NULL OR diagnosis.Sex = claim.Sex THEN 1 ELSE 0 END), 0) AS SexFitRows
-        FROM drg.Diagnosis AS diagnosis
-        WHERE diagnosis.ID_RuleVersion = claim.ID_RuleVersion
-            AND diagnosis.Icd10 = diagnosis_row.Code
+          , ISNULL(SUM(diagnosis_fit.IsAgeFit), 0) AS AgeFitRows
+          , ISNULL(SUM(diagnosis_fit.IsSexFit), 0) AS SexFitRows
+        FROM (
+            SELECT CASE WHEN (diagnosis.MinAge IS NULL OR claim.Age >= diagnosis.MinAge)
+                        AND (diagnosis.MaxAge IS NULL OR claim.Age <= diagnosis.MaxAge)
+                        AND (ISNULL(diagnosis.MinAgeDays, 0) = 0 OR claim.AgeDays >= diagnosis.MinAgeDays) THEN 1 ELSE 0 END AS IsAgeFit
+              , CASE WHEN diagnosis.Sex IS NULL OR diagnosis.Sex = claim.Sex THEN 1 ELSE 0 END AS IsSexFit
+            FROM drg.Diagnosis AS diagnosis
+            WHERE diagnosis.ID_RuleVersion = claim.ID_RuleVersion
+                AND diagnosis.Icd10 = diagnosis_row.Code
+        ) AS diagnosis_fit
     ) AS sdx_check
     CROSS APPLY (
         SELECT MIN(warning_check.Code) AS Code
