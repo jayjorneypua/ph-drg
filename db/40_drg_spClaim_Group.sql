@@ -1029,7 +1029,7 @@ AS BEGIN
     UPDATE ranked
     SET RankNo = NewRankNo
 
-    SELECT @MaxRankNo = MAX(RankNo) FROM #Cc
+    SELECT @MaxRankNo = MAX(RankNo) FROM #Cc WHERE RankNo IS NOT NULL
     WHILE @RankNo < ISNULL(@MaxRankNo, 0) BEGIN
         UPDATE lower_cc
         SET IsKept = 0
