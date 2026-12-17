@@ -1,0 +1,197 @@
+--=====================================================================================================
+--                                        test spRuleVersion_Check
+--=====================================================================================================
+-- Purpose:  Data quality checks and official values from the PH-DRG Implementation Manual (May 2026)
+--           for one rule version. Error with FailedRows > 0 blocks activation, Warning is reported.
+--           Results are saved in test.CheckResult and returned, failures first.
+-- History:
+-- 2026-12-17  Jay Jorney Pua          Created the procedure.
+--=====================================================================================================
+CREATE OR ALTER PROCEDURE test.spRuleVersion_Check
+    @ID_RuleVersion     INT
+AS BEGIN
+    SET NOCOUNT ON
+
+    DECLARE @Result TABLE (CheckName VARCHAR(100) PRIMARY KEY, Severity VARCHAR(10), FailedRows INT, Detail NVARCHAR(1000))
+    DECLARE @ID_Previous INT =
+    (
+        SELECT MAX(ID)
+        FROM pipeline.RuleVersion
+        WHERE Status = 'Active'
+            AND ID <> @ID_RuleVersion
+    )
+
+    -- 1. row counts: nothing empty, no swing over 25% vs the previous Active version
+    ;WITH counts AS
+    (
+        SELECT 'Diagnosis' AS TableName, ID_RuleVersion, COUNT(*) AS RowTotal FROM drg.Diagnosis GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'ProcedureMap', ID_RuleVersion, COUNT(*) FROM drg.ProcedureMap GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'ProcedurePdc', ID_RuleVersion, COUNT(*) FROM drg.ProcedurePdc GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'DiagnosisPdc', ID_RuleVersion, COUNT(*) FROM drg.DiagnosisPdc GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'DiagnosisAx', ID_RuleVersion, COUNT(*) FROM drg.DiagnosisAx GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'ProcedureAx', ID_RuleVersion, COUNT(*) FROM drg.ProcedureAx GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'DaggerAsterisk', ID_RuleVersion, COUNT(*) FROM drg.DaggerAsterisk GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'CcExclusion', ID_RuleVersion, COUNT(*) FROM drg.CcExclusion GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'CcRow', ID_RuleVersion, COUNT(*) FROM drg.CcRow GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'DcColumn', ID_RuleVersion, COUNT(*) FROM drg.DcColumn GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'CclMatrix', ID_RuleVersion, COUNT(*) FROM drg.CclMatrix GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'PcclTable', ID_RuleVersion, COUNT(*) FROM drg.PcclTable GROUP BY ID_RuleVersion
+        UNION ALL SELECT 'Drg', ID_RuleVersion, COUNT(*) FROM drg.Drg GROUP BY ID_RuleVersion
+    )
+    , table_names AS
+    (
+        SELECT TableName FROM (VALUES ('Diagnosis'), ('ProcedureMap'), ('ProcedurePdc'), ('DiagnosisPdc'), ('DiagnosisAx')
+            , ('ProcedureAx'), ('DaggerAsterisk'), ('CcExclusion'), ('CcRow'), ('DcColumn'), ('CclMatrix'), ('PcclTable'), ('Drg')) AS t (TableName)
+    )
+    , compared AS
+    (
+        SELECT t.TableName
+          , ISNULL(cur.RowTotal, 0) AS CurrentRows
+          , prev.RowTotal AS PreviousRows
+        FROM table_names AS t
+        LEFT JOIN counts AS cur ON cur.TableName = t.TableName AND cur.ID_RuleVersion = @ID_RuleVersion
+        LEFT JOIN counts AS prev ON prev.TableName = t.TableName AND prev.ID_RuleVersion = @ID_Previous
+    )
+    INSERT INTO @Result (CheckName, Severity, FailedRows, Detail)
+    SELECT 'RowCount_' + TableName
+      , 'Error'
+      , CASE
+            WHEN CurrentRows = 0 THEN 1
+            WHEN PreviousRows IS NOT NULL AND ABS(CurrentRows - PreviousRows) > PreviousRows * 0.25 THEN 1
+            ELSE 0
+        END
+      , CONCAT('rows ', CurrentRows, ', previous Active version ', ISNULL(CAST(PreviousRows AS VARCHAR(20)), 'none'))
+    FROM compared
+
+    -- 2. structure and duplicates
+    INSERT INTO @Result SELECT 'DiagnosisPdc_PdcMatchesMdc', 'Error', COUNT(*), 'PDC must start with its MDC number'
+    FROM drg.DiagnosisPdc
+    WHERE ID_RuleVersion = @ID_RuleVersion
+        AND Pdc NOT LIKE CAST(CAST(Mdc AS INT) AS VARCHAR(2)) + '[A-Z]%'
+
+    INSERT INTO @Result SELECT 'A1_ConflictingDuplicates', 'Error', COUNT(*), 'same ICD-10 and MDC listed twice in A1 with different PDx flag, sex or ages'
+    FROM
+    (
+        SELECT Icd10, Mdc
+        FROM annex.C_A1
+        WHERE ID_RuleVersion = @ID_RuleVersion
+        GROUP BY Icd10, Mdc
+        HAVING COUNT(DISTINCT CONCAT(AcceptablePdx, '|', ApplicableSex, '|', MinAge, '|', MaxAge)) > 1
+    ) AS d
+
+    INSERT INTO @Result SELECT 'C2_ConflictingDuplicates', 'Error', COUNT(*), 'same CC code with different CC rows in C2'
+    FROM
+    (
+        SELECT CcCode
+        FROM annex.C_C2
+        WHERE ID_RuleVersion = @ID_RuleVersion
+        GROUP BY CcCode
+        HAVING COUNT(DISTINCT CcRow) > 1
+    ) AS d
+
+    INSERT INTO @Result SELECT 'D1_ConflictingDuplicates', 'Error', COUNT(*), 'same DRG listed twice in D1 with different DC'
+    FROM
+    (
+        SELECT Drg
+        FROM annex.C_D1
+        WHERE ID_RuleVersion = @ID_RuleVersion
+        GROUP BY Drg
+        HAVING COUNT(DISTINCT Dc) > 1
+    ) AS d
+
+    -- same ICD-10 in two MDCs: 12/13 = picked by patient sex; other pairs have no stated rule, listed for review
+    ;WITH multi_mdc AS
+    (
+        SELECT Icd10
+          , STRING_AGG(Mdc, ',') WITHIN GROUP (ORDER BY Mdc) AS Mdcs
+        FROM drg.Diagnosis
+        WHERE ID_RuleVersion = @ID_RuleVersion
+        GROUP BY Icd10
+        HAVING COUNT(*) > 1
+    )
+    INSERT INTO @Result (CheckName, Severity, FailedRows, Detail)
+    SELECT 'A1_CodeInMdc12And13', 'Warning', COUNT(CASE WHEN Mdcs = '12,13' THEN 1 END)
+      , 'expected: MDC chosen by patient sex (12 male, 13 female)'
+    FROM multi_mdc
+    UNION ALL
+    SELECT 'A1_CodeInOtherMdcPairs', 'Warning', COUNT(CASE WHEN Mdcs <> '12,13' THEN 1 END)
+      , LEFT(ISNULL(STRING_AGG(CASE WHEN Mdcs <> '12,13' THEN CONCAT(Icd10, ' (', Mdcs, ')') END, ', '), ''), 1000)
+    FROM multi_mdc
+
+    INSERT INTO @Result SELECT 'DiagnosisPdc_MdcNotInA1', 'Warning', COUNT(*), 'Annex B puts the code in an MDC that Annex C A1 does not'
+    FROM drg.DiagnosisPdc AS p
+    WHERE p.ID_RuleVersion = @ID_RuleVersion
+        AND EXISTS (SELECT 1 FROM drg.Diagnosis AS d WHERE d.ID_RuleVersion = p.ID_RuleVersion AND d.Icd10 = p.Icd10)
+        AND NOT EXISTS (SELECT 1 FROM drg.Diagnosis AS d WHERE d.ID_RuleVersion = p.ID_RuleVersion AND d.Icd10 = p.Icd10 AND d.Mdc = p.Mdc)
+
+    INSERT INTO @Result SELECT 'B3_Icd9Repaired', 'Warning', COUNT(*), 'B3 ICD-9 codes stored as numbers in Excel, leading zeros restored'
+    FROM drg.ProcedureAx
+    WHERE ID_RuleVersion = @ID_RuleVersion
+        AND IsRepaired = 1
+
+    INSERT INTO @Result SELECT 'B3_Icd9Unresolved', 'Warning', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(CONCAT(x.Icd9, ' ', x.Ax), ', '), ''), 1000)
+    FROM drg.ProcedureAx AS x
+    WHERE x.ID_RuleVersion = @ID_RuleVersion
+        AND x.Icd9Raw NOT LIKE '%[^0-9]%'
+        AND LEN(x.Icd9Raw) < 4
+        AND NOT EXISTS (SELECT 1 FROM drg.ProcedurePdc AS p WHERE p.ID_RuleVersion = x.ID_RuleVersion AND p.Icd9 = x.Icd9)
+        AND NOT EXISTS (SELECT 1 FROM drg.ProcedureMap AS m WHERE m.ID_RuleVersion = x.ID_RuleVersion AND m.Icd9 = x.Icd9)
+
+    INSERT INTO @Result SELECT 'C2_CcCodeNotInA1', 'Warning', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(c.CcCode, ', '), ''), 1000)
+    FROM drg.CcRow AS c
+    WHERE c.ID_RuleVersion = @ID_RuleVersion
+        AND NOT EXISTS (SELECT 1 FROM drg.Diagnosis AS d WHERE d.ID_RuleVersion = c.ID_RuleVersion AND d.Icd10 = c.CcCode)
+
+    INSERT INTO @Result SELECT 'D1_DcNotInC3', 'Warning', COUNT(DISTINCT g.Dc), 'D1 DCs with no CCL column in C3'
+    FROM drg.Drg AS g
+    WHERE g.ID_RuleVersion = @ID_RuleVersion
+        AND NOT EXISTS (SELECT 1 FROM drg.DcColumn AS c WHERE c.ID_RuleVersion = g.ID_RuleVersion AND c.Dc = g.Dc)
+
+    -- 3. official values from the PH-DRG Implementation Manual (May 2026)
+    INSERT INTO @Result SELECT 'Manual363_CcRowI500Is21', 'Error'
+      , CASE WHEN EXISTS (SELECT 1 FROM drg.CcRow WHERE ID_RuleVersion = @ID_RuleVersion AND CcCode = 'I500' AND CcRow = 21) THEN 0 ELSE 1 END, NULL
+    INSERT INTO @Result SELECT 'Manual363_Dc0452ColumnIs63', 'Error'
+      , CASE WHEN EXISTS (SELECT 1 FROM drg.DcColumn WHERE ID_RuleVersion = @ID_RuleVersion AND Dc = '0452' AND DcColumn = 63) THEN 0 ELSE 1 END, NULL
+    INSERT INTO @Result SELECT 'Manual363_CclRow21Col63Is3', 'Error'
+      , CASE WHEN EXISTS (SELECT 1 FROM drg.CclMatrix WHERE ID_RuleVersion = @ID_RuleVersion AND CcRow = 21 AND DcColumn = 63 AND Ccl = 3) THEN 0 ELSE 1 END, NULL
+    INSERT INTO @Result SELECT 'Manual363_I500NotExcludedByJ189', 'Error'
+      , CASE WHEN EXISTS (SELECT 1 FROM drg.CcExclusion WHERE ID_RuleVersion = @ID_RuleVersion AND CcCode = 'I500' AND PdxExcluded = 'J189') THEN 1 ELSE 0 END, NULL
+    INSERT INTO @Result SELECT 'Manual363_E119AndI10AreNotCc', 'Error'
+      , (SELECT COUNT(*) FROM drg.CcRow WHERE ID_RuleVersion = @ID_RuleVersion AND CcCode IN ('E119', 'I10')), NULL
+    INSERT INTO @Result SELECT 'Manual363_Dc0452Has5Drgs', 'Error'
+      , CASE WHEN (SELECT COUNT(*) FROM drg.Drg WHERE ID_RuleVersion = @ID_RuleVersion AND Dc = '0452') = 5 THEN 0 ELSE 1 END, NULL
+    INSERT INTO @Result SELECT 'Manual362_Dc0211Has3Drgs', 'Error'
+      , CASE WHEN (SELECT COUNT(*) FROM drg.Drg WHERE ID_RuleVersion = @ID_RuleVersion AND Dc = '0211') = 3 THEN 0 ELSE 1 END, NULL
+    INSERT INTO @Result SELECT 'Manual362_Rvs66987Maps1371And1341', 'Error'
+      , 2 - (SELECT COUNT(*) FROM drg.ProcedureMap WHERE ID_RuleVersion = @ID_RuleVersion AND RvsCode = '66987' AND Icd9 IN ('1371', '1341')), NULL
+    INSERT INTO @Result SELECT 'Manual_MdcOfH252J189S0271', 'Error'
+      , 3 - (SELECT COUNT(*) FROM drg.Diagnosis WHERE ID_RuleVersion = @ID_RuleVersion
+             AND ((Icd10 = 'H252' AND Mdc = '02') OR (Icd10 = 'J189' AND Mdc = '04') OR (Icd10 = 'S0271' AND Mdc = '01'))), NULL
+    INSERT INTO @Result SELECT 'Manual_PdcJ189Is4CAndA000Is6G', 'Error'
+      , 2 - (SELECT COUNT(*) FROM drg.DiagnosisPdc WHERE ID_RuleVersion = @ID_RuleVersion
+             AND ((Icd10 = 'J189' AND Pdc = '4C') OR (Icd10 = 'A000' AND Pdc = '6G'))), NULL
+    INSERT INTO @Result SELECT 'ManualBox2_DaggerA309AsteriskG630', 'Error'
+      , CASE WHEN EXISTS (SELECT 1 FROM drg.DaggerAsterisk WHERE ID_RuleVersion = @ID_RuleVersion AND Dagger = 'A309' AND Asterisk = 'G630') THEN 0 ELSE 1 END, NULL
+    INSERT INTO @Result SELECT 'ManualBox5_Ccl3211IsPccl4', 'Error'
+      , CASE WHEN EXISTS (SELECT 1 FROM drg.PcclTable WHERE ID_RuleVersion = @ID_RuleVersion AND CclList = '3,2,1,1' AND Pccl = 4) THEN 0 ELSE 1 END, NULL
+    INSERT INTO @Result SELECT 'Manual_Drgs04523And02110And26549Exist', 'Error'
+      , 3 - (SELECT COUNT(*) FROM drg.Drg WHERE ID_RuleVersion = @ID_RuleVersion AND Drg IN ('04523', '02110', '26549')), NULL
+
+    DELETE FROM test.CheckResult
+    WHERE ID_RuleVersion = @ID_RuleVersion
+
+    INSERT INTO test.CheckResult (ID_RuleVersion, CheckName, Severity, FailedRows, Detail)
+    SELECT @ID_RuleVersion, CheckName, Severity, FailedRows, Detail
+    FROM @Result
+
+    SELECT CheckName
+      , Severity
+      , FailedRows
+      , Detail
+    FROM @Result
+    ORDER BY CASE WHEN FailedRows > 0 AND Severity = 'Error' THEN 0 WHEN FailedRows > 0 THEN 1 ELSE 2 END
+      , CheckName
+END
+GO

@@ -1,0 +1,15 @@
+{
+  "allowed_hosts": ["www.philhealth.gov.ph", "philhealth.gov.ph"],
+  "seeds": [
+    "https://www.philhealth.gov.ph/about_us/",
+    "https://www.philhealth.gov.ph/partners/providers/",
+    "https://www.philhealth.gov.ph/downloads/"
+  ],
+  "max_pages": 80,
+  "max_depth": 2,
+  "files": {
+    "annex_b": {"pattern": "(?i)annex[ _-]*b.*(flowchart|mdc).*\\.pdf$", "kind": "pdf"},
+    "annex_c": {"pattern": "(?i)annex[ _-]*c.*(clinical|code).*\\.xlsx$", "kind": "xlsx"},
+    "manual":  {"pattern": "(?i)implementation[ _-]*manual.*\\.pdf$", "kind": "pdf"}
+  }
+}
