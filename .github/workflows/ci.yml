@@ -55,7 +55,7 @@ jobs:
 
       - name: first run loads version 1 with 0 errors
         run: |
-          output=$(python tools/pipeline.py --local)
+          output=$(python tools/pipeline.py --local) || { echo "$output"; exit 1; }
           echo "$output"
           echo "$output" | grep -q "checks: .* 0 errors"
           echo "$output" | grep -q "done: version 1 is active"
