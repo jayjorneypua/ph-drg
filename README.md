@@ -48,10 +48,16 @@ Daily: schtasks /Create /TN "ph-drg" /SC DAILY /ST 06:17 /TR "C:\dev\ph-drg\.ven
 GitHub Actions starts SQL Server 2025 and checks: first run = version 1 with 0 errors, second run = no change,
 forced reload = version 2 active and version 1 retired, broken Annex C = run fails and version 2 stays active,
 deploy rerunnable. The three source files in data\ are committed so CI has them.
+The grouper runs every test case in test.GrouperCase as the execute-only API login (tools/test_grouper.py): the
+manual's worked examples, plus one case per flowchart condition type (CT01-CT25: number boundaries, code lists,
+counts, newborn, delivery split, open rules -> NeedsReview).
 
 ## Known limits (PhilHealth source data, reported as warnings)
 - Annex C A1 'MDC' / 'MDC Description' headers swapped: the numeric column is used as MDC
-- Annex C B3: Excel dropped leading zeros on ICD-9 codes; 193 restored by matching A2/B1, 13 unresolved (none reachable by an RVS code)
+- Annex C B3: Excel dropped leading zeros on ICD-9 codes; 193 restored by matching A2/B1, 13 unresolved (none reachable by an RVS code).
+  The restore is ambiguous where both readings are real codes: at least 49 rows (e.g. 211 vs 0211). Known wrong pick:
+  74.1 'Low cervical c-section' restored to 07.41 (adrenal), so AX 14PBX sits on 07.41. RVS-coded claims are not
+  affected (c-section RVS map to 74.99); ICD-9-coded procedures can be. Fix needs a code list with descriptions
 - 39 ICD-10 codes in MDC 12 and 13 (patient sex decides); C86.6, N39.3, S81.9 in two other MDCs with no stated rule
 - 11 Annex C C2 CC codes not in A1 (older ICD-10 codes, unreachable by valid claims)
 - PhilHealth file links move; the fetch crawls by name pattern, and --local covers outages
