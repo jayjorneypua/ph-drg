@@ -2,11 +2,12 @@
 --                                        pipeline RuleVersion
 --=====================================================================================================
 -- Purpose:  One row per PhilHealth release loaded (Annex B + Annex C + the flowchart rules typed from
---           Annex B). Only Active versions are used for grouping; claims use the version in force on
---           their discharge date.
+--           Annex B + the reviewed Annex C B3 ICD-9 fixes). Only Active versions are used for grouping;
+--           claims use the version in force on their discharge date.
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the table.
 -- 2026-12-17  Jay Jorney Pua          Added FlowRulesSha256: a change to data\flow_rules.csv is a new version.
+-- 2026-12-18  Jay Jorney Pua          Added Icd9FixSha256: a change to data\icd9_b3_fix.csv is a new version.
 --=====================================================================================================
 IF OBJECT_ID('pipeline.RuleVersion') IS NULL
 CREATE TABLE pipeline.RuleVersion (
@@ -16,6 +17,7 @@ CREATE TABLE pipeline.RuleVersion (
   , AnnexBSha256        CHAR(64)                        NOT NULL
   , AnnexCSha256        CHAR(64)                        NOT NULL
   , FlowRulesSha256     CHAR(64)                        NOT NULL    CONSTRAINT DF_RuleVersion_FlowRulesSha256 DEFAULT ('')
+  , Icd9FixSha256       CHAR(64)                        NOT NULL    CONSTRAINT DF_RuleVersion_Icd9FixSha256 DEFAULT ('')
   , CreatedDate         DATETIME2(3)                    NOT NULL    CONSTRAINT DF_RuleVersion_CreatedDate   DEFAULT (SYSUTCDATETIME())
   , StatusDate          DATETIME2(3)                    NOT NULL    CONSTRAINT DF_RuleVersion_StatusDate    DEFAULT (SYSUTCDATETIME())
   , Note                NVARCHAR(400)                   NULL
@@ -27,6 +29,11 @@ GO
 -- databases deployed before FlowRulesSha256 existed
 IF COL_LENGTH('pipeline.RuleVersion', 'FlowRulesSha256') IS NULL
     ALTER TABLE pipeline.RuleVersion ADD FlowRulesSha256 CHAR(64) NOT NULL CONSTRAINT DF_RuleVersion_FlowRulesSha256 DEFAULT ('')
+GO
+
+-- databases deployed before Icd9FixSha256 existed
+IF COL_LENGTH('pipeline.RuleVersion', 'Icd9FixSha256') IS NULL
+    ALTER TABLE pipeline.RuleVersion ADD Icd9FixSha256 CHAR(64) NOT NULL CONSTRAINT DF_RuleVersion_Icd9FixSha256 DEFAULT ('')
 GO
 
 --=====================================================================================================

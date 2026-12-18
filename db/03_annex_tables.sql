@@ -369,3 +369,28 @@ CREATE TABLE annex.FlowRule (
   , CONSTRAINT PK_FlowRule              PRIMARY KEY CLUSTERED (ID_RuleVersion, RowNum)
 )
 GO
+
+
+--=====================================================================================================
+--                                            annex B3Icd9Fix
+--=====================================================================================================
+-- Purpose:  data\icd9_b3_fix.csv: the true ICD-9-CM code of every Annex C B3 row whose leading zeros
+--           Excel may have dropped ('741' = 74.1 or 07.41), resolved by tools\make_icd9_fix.py against
+--           the CMS ICD-9-CM v32 descriptions and reviewed. Raw text, exactly as in the file.
+-- History:
+-- 2026-12-18  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('annex.B3Icd9Fix') IS NULL
+CREATE TABLE annex.B3Icd9Fix (
+    ID_RuleVersion      INT                             NOT NULL
+  , RowNum              INT                             NOT NULL
+  , Icd9Raw             VARCHAR(50)                     NULL
+  , ProcedureAx         VARCHAR(50)                     NULL
+  , Description         NVARCHAR(4000)                  NULL
+  , Icd9                VARCHAR(50)                     NULL
+  , Method              VARCHAR(50)                     NULL
+  , CmsDescription      NVARCHAR(400)                   NULL
+  , Note                NVARCHAR(1000)                  NULL
+  , CONSTRAINT PK_B3Icd9Fix             PRIMARY KEY CLUSTERED (ID_RuleVersion, RowNum)
+)
+GO

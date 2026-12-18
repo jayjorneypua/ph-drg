@@ -8,6 +8,8 @@
 -- 2026-12-17  Jay Jorney Pua          Created the procedure.
 -- 2026-12-17  Jay Jorney Pua          Added the flowchart rule checks (section 4).
 -- 2026-12-17  Jay Jorney Pua          Added the MDC 24 trauma site checks.
+-- 2026-12-18  Jay Jorney Pua          B3_Icd9Unresolved replaced by B3_Icd9FixMissing (Error) and
+--                                     B3_Icd9FixReviewed (Warning): codes come from data\icd9_b3_fix.csv.
 --=====================================================================================================
 CREATE OR ALTER PROCEDURE test.spRuleVersion_Check
     @ID_RuleVersion     INT
@@ -134,14 +136,26 @@ AS BEGIN
     WHERE ID_RuleVersion = @ID_RuleVersion
         AND IsRepaired = 1
 
-    INSERT INTO @Result SELECT 'B3_Icd9Unresolved', 'Warning', COUNT(*)
-      , LEFT(ISNULL(STRING_AGG(CONCAT(x.Icd9, ' ', x.Ax), ', '), ''), 1000)
-    FROM drg.ProcedureAx AS x
-    WHERE x.ID_RuleVersion = @ID_RuleVersion
-        AND x.Icd9Raw NOT LIKE '%[^0-9]%'
-        AND LEN(x.Icd9Raw) < 4
-        AND NOT EXISTS (SELECT 1 FROM drg.ProcedurePdc AS p WHERE p.ID_RuleVersion = x.ID_RuleVersion AND p.Icd9 = x.Icd9)
-        AND NOT EXISTS (SELECT 1 FROM drg.ProcedureMap AS m WHERE m.ID_RuleVersion = x.ID_RuleVersion AND m.Icd9 = x.Icd9)
+    -- a B3 code Excel may have cut must have a reviewed row in data\icd9_b3_fix.csv (otherwise its true code is unknown)
+    INSERT INTO @Result SELECT 'B3_Icd9FixMissing', 'Error', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(CONCAT(b.Icd9Raw, ' ', b.ProcedureAx), ', '), ''), 1000)
+    FROM annex.C_B3 AS b
+    WHERE b.ID_RuleVersion = @ID_RuleVersion
+        AND b.Icd9Raw NOT LIKE '%[^0-9]%'
+        AND LEN(b.Icd9Raw) < 4
+        AND b.ProcedureAx IS NOT NULL
+        AND NOT EXISTS (SELECT 1
+                        FROM annex.B3Icd9Fix AS fix
+                        WHERE fix.ID_RuleVersion = b.ID_RuleVersion
+                            AND fix.Icd9Raw = b.Icd9Raw
+                            AND fix.ProcedureAx = b.ProcedureAx
+                            AND ISNULL(fix.Description, N'') = ISNULL(b.Description, N''))
+
+    INSERT INTO @Result SELECT 'B3_Icd9FixReviewed', 'Warning', COUNT(*)
+      , LEFT(ISNULL(STRING_AGG(CONCAT(fix.Icd9, ' ', fix.Method), ', '), ''), 1000)
+    FROM annex.B3Icd9Fix AS fix
+    WHERE fix.ID_RuleVersion = @ID_RuleVersion
+        AND fix.Method IN ('Reviewed', 'KeptAsWritten')
 
     INSERT INTO @Result SELECT 'C2_CcCodeNotInA1', 'Warning', COUNT(*)
       , LEFT(ISNULL(STRING_AGG(c.CcCode, ', '), ''), 1000)

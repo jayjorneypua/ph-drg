@@ -11,6 +11,7 @@
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the script.
 -- 2026-12-18  Jay Jorney Pua          Added the CT cases (one per condition type).
+-- 2026-12-18  Jay Jorney Pua          Added CT26-CT27: regression cases for the B3 ICD-9 leading-zero fix.
 --=====================================================================================================
 DELETE FROM test.GrouperCaseProc
 DELETE FROM test.GrouperCaseSdx
@@ -71,6 +72,8 @@ VALUES
     , ('CT23', 'Condition AnyOrProc', 'AnyOrProc', 40, NULL, NULL, 'M', 5, NULL, NULL, 'C910', NULL, '17', NULL, '1701', 0, '17010', '17', 30, NULL, 0, 'leukaemia + OR procedure')
     , ('CT24', 'Condition UnacceptableObCombination', 'UnacceptableObCombination', 28, NULL, NULL, 'F', 5, NULL, NULL, 'O000', NULL, '14', NULL, '2652', NULL, '26529', '14', 10, NULL, 0, 'abortive outcome PDx + delivery SDx: unacceptable combination')
     , ('CT25', 'Condition Else', 'Else', 40, NULL, NULL, 'M', 5, NULL, NULL, 'A000', NULL, '06', NULL, '0657', 0, '06570', '00', 110, NULL, 0, 'cholera: pre-MDC Else -> PDx MDC 06')
+    , ('CT26', 'B3 ICD-9 fix', 'ProcAx', 28, NULL, NULL, 'F', 5, NULL, NULL, 'O820', NULL, '14', NULL, '1401', NULL, '14010', '14', 240, NULL, 0, 'c-section coded as ICD-9 74.1: AX 14PBX (was put on 07.41 adrenal before the fix)')
+    , ('CT27', 'B3 ICD-9 fix', 'ProcAx', 40, NULL, NULL, 'M', 5, NULL, NULL, 'I210', NULL, '05', NULL, '0528', 0, '05289', '05', 70, NULL, 0, 'AMI + PTCA on 2 vessels (00.66 + 00.41): AX 5PFX (00.41 had no AX before the fix)')
 
 INSERT INTO test.GrouperCaseSdx (ID_GrouperCase, Seq, Sdx)
 VALUES
@@ -92,4 +95,7 @@ VALUES
     , ('CT22', 1, '00.70', NULL)
     , ('CT22', 2, '00.71', NULL)
     , ('CT23', 1, '01.10', NULL)
+    , ('CT26', 1, '74.1', NULL)
+    , ('CT27', 1, '00.66', NULL)
+    , ('CT27', 2, '00.41', NULL)
 GO
