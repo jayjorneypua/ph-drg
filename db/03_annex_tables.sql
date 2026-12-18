@@ -5,6 +5,7 @@
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the table.
 -- 2026-12-17  Jay Jorney Pua          Added source key flow_rules.
+-- 2026-12-18  Jay Jorney Pua          Added source key icd9_fix.
 --=====================================================================================================
 IF OBJECT_ID('annex.SourceFile') IS NULL
 CREATE TABLE annex.SourceFile (
@@ -17,16 +18,16 @@ CREATE TABLE annex.SourceFile (
   , PublishedDate       DATE                            NULL
   , CONSTRAINT PK_SourceFile              PRIMARY KEY CLUSTERED (ID_RuleVersion, SourceKey)
   , CONSTRAINT FK_SourceFile_RuleVersion  FOREIGN KEY (ID_RuleVersion) REFERENCES pipeline.RuleVersion (ID)
-  , CONSTRAINT CK_SourceFile_SourceKey    CHECK (SourceKey IN ('annex_b', 'annex_c', 'manual', 'flow_rules'))
+  , CONSTRAINT CK_SourceFile_SourceKey    CHECK (SourceKey IN ('annex_b', 'annex_c', 'manual', 'flow_rules', 'icd9_fix'))
 )
 GO
 
--- databases deployed before flow_rules existed
-IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_SourceFile_SourceKey' AND definition NOT LIKE '%flow_rules%')
+-- databases deployed before flow_rules / icd9_fix existed
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_SourceFile_SourceKey' AND definition NOT LIKE '%icd9_fix%')
     ALTER TABLE annex.SourceFile DROP CONSTRAINT CK_SourceFile_SourceKey
 GO
 IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_SourceFile_SourceKey')
-    ALTER TABLE annex.SourceFile ADD CONSTRAINT CK_SourceFile_SourceKey CHECK (SourceKey IN ('annex_b', 'annex_c', 'manual', 'flow_rules'))
+    ALTER TABLE annex.SourceFile ADD CONSTRAINT CK_SourceFile_SourceKey CHECK (SourceKey IN ('annex_b', 'annex_c', 'manual', 'flow_rules', 'icd9_fix'))
 GO
 
 --=====================================================================================================
