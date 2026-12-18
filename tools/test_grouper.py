@@ -1,6 +1,7 @@
-"""Runs every official test case (test.GrouperCase) through drg.spClaim_Group as the API login
-(phdrg_api, execute only) and compares MDC, PDC, DC, PCCL, DRG and the PDx after dagger-asterisk
-substitution. Exit code 1 on any mismatch.
+"""Runs every grouper test case (test.GrouperCase: manual examples + one case per condition type)
+through drg.spClaim_Group as the API login (phdrg_api, execute only). Compares MDC, PDC, DC, PCCL,
+DRG and the PDx after dagger-asterisk substitution; checks that the expected rule is on the rule
+path, that the expected message is returned and the NeedsReview flag. Exit code 1 on any mismatch.
 
 Usage:  .venv\\Scripts\\python tools\\test_grouper.py
 Needs:  PHDRG_API_PWD; admin as in deploy_db.py (reads the cases).
@@ -42,6 +43,13 @@ def main() -> int:
             actual = getattr(result, result_column)
             if expected is not None and str(expected).strip() != str(actual).strip():
                 wrong.append(f"{result_column} {actual}, expected {expected}")
+        if case.ExpectedRuleMdc is not None and not any(
+                row.Mdc == case.ExpectedRuleMdc and row.Seq == case.ExpectedRuleSeq for row in rule_path):
+            wrong.append(f"rule {case.ExpectedRuleMdc}/{case.ExpectedRuleSeq} not on the path")
+        if case.ExpectedMessage is not None and not any(row.Code == case.ExpectedMessage for row in messages):
+            wrong.append(f"message {case.ExpectedMessage} missing")
+        if case.ExpectedNeedsReview is not None and bool(result.NeedsReview) != bool(case.ExpectedNeedsReview):
+            wrong.append(f"NeedsReview {int(result.NeedsReview)}, expected {int(case.ExpectedNeedsReview)}")
         path = " > ".join(f"{row.Mdc}/{row.Seq} {row.ResultType} {row.Result or ''}".strip() for row in rule_path)
         notes = ", ".join(f"{row.Code} {row.Detail or ''}".strip() for row in messages)
         if wrong:

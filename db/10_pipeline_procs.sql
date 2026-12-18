@@ -98,11 +98,13 @@ GO
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the procedure.
 -- 2026-12-17  Jay Jorney Pua          Added @FlowRulesSha256.
+-- 2026-12-18  Jay Jorney Pua          Added @Icd9FixSha256.
 --=====================================================================================================
 CREATE OR ALTER PROCEDURE pipeline.spRuleVersion_Create
     @AnnexBSha256       CHAR(64)
   , @AnnexCSha256       CHAR(64)
   , @FlowRulesSha256    CHAR(64)
+  , @Icd9FixSha256      CHAR(64)
   , @EffectiveFrom      DATE
   , @Force              BIT             = 0
 AS BEGIN
@@ -121,6 +123,7 @@ AS BEGIN
     WHERE AnnexBSha256 = @AnnexBSha256
         AND AnnexCSha256 = @AnnexCSha256
         AND FlowRulesSha256 = @FlowRulesSha256
+        AND Icd9FixSha256 = @Icd9FixSha256
     ORDER BY ID DESC
 
     IF @ID IS NOT NULL AND @Status IN ('Active', 'Retired') AND @Force = 0
@@ -143,8 +146,8 @@ AS BEGIN
         SELECT @ID = ISNULL(MAX(ID), 0) + 1
         FROM pipeline.RuleVersion WITH (UPDLOCK, HOLDLOCK)
 
-        INSERT INTO pipeline.RuleVersion (ID, EffectiveFrom, AnnexBSha256, AnnexCSha256, FlowRulesSha256)
-        VALUES (@ID, @EffectiveFrom, @AnnexBSha256, @AnnexCSha256, @FlowRulesSha256)
+        INSERT INTO pipeline.RuleVersion (ID, EffectiveFrom, AnnexBSha256, AnnexCSha256, FlowRulesSha256, Icd9FixSha256)
+        VALUES (@ID, @EffectiveFrom, @AnnexBSha256, @AnnexCSha256, @FlowRulesSha256, @Icd9FixSha256)
     END
 
     COMMIT TRANSACTION

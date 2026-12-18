@@ -13,6 +13,10 @@
     "manual":  {"pattern": "(?i)implementation[ _-]*manual.*\\.pdf$", "kind": "pdf"},
     "flow_rules": {"pattern": "^flow_rules\\.csv$", "kind": "csv", "local": true,
                    "annex_b_sha256": "438197f8b2b8fb44abb5557c993c8b6b19ee6089fcab35fca6f1a2f9c872438b",
-                   "manual_sha256": "a0c2dc7ebc93b85619e73ac44563cc5a4d2a6c5cf8c93b9aad80dfefc3d3306f"}
+                   "manual_sha256": "a0c2dc7ebc93b85619e73ac44563cc5a4d2a6c5cf8c93b9aad80dfefc3d3306f"},
+    "icd9_fix": {"pattern": "^icd9_b3_fix\\.csv$", "kind": "icd9csv", "local": true,
+                 "annex_c_sha256": "14087f3325637c5a38e8e0f59fd8b20e36b7dd2824277f325da28f4274f51bc3",
+                 "cms_reference": "data/reference/CMS32_DESC_SHORT_SG.txt",
+                 "cms_sha256": "def510300e9f96d58993147966797c8ebbba22df6a5e687ce0c6ef6d22824e52"}
   }
 }

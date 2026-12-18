@@ -5,6 +5,7 @@
 -- History:
 -- 2026-12-17  Jay Jorney Pua          Created the table.
 -- 2026-12-17  Jay Jorney Pua          Added source key flow_rules.
+-- 2026-12-18  Jay Jorney Pua          Added source key icd9_fix.
 --=====================================================================================================
 IF OBJECT_ID('annex.SourceFile') IS NULL
 CREATE TABLE annex.SourceFile (
@@ -17,16 +18,16 @@ CREATE TABLE annex.SourceFile (
   , PublishedDate       DATE                            NULL
   , CONSTRAINT PK_SourceFile              PRIMARY KEY CLUSTERED (ID_RuleVersion, SourceKey)
   , CONSTRAINT FK_SourceFile_RuleVersion  FOREIGN KEY (ID_RuleVersion) REFERENCES pipeline.RuleVersion (ID)
-  , CONSTRAINT CK_SourceFile_SourceKey    CHECK (SourceKey IN ('annex_b', 'annex_c', 'manual', 'flow_rules'))
+  , CONSTRAINT CK_SourceFile_SourceKey    CHECK (SourceKey IN ('annex_b', 'annex_c', 'manual', 'flow_rules', 'icd9_fix'))
 )
 GO
 
--- databases deployed before flow_rules existed
-IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_SourceFile_SourceKey' AND definition NOT LIKE '%flow_rules%')
+-- databases deployed before flow_rules / icd9_fix existed
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_SourceFile_SourceKey' AND definition NOT LIKE '%icd9_fix%')
     ALTER TABLE annex.SourceFile DROP CONSTRAINT CK_SourceFile_SourceKey
 GO
 IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_SourceFile_SourceKey')
-    ALTER TABLE annex.SourceFile ADD CONSTRAINT CK_SourceFile_SourceKey CHECK (SourceKey IN ('annex_b', 'annex_c', 'manual', 'flow_rules'))
+    ALTER TABLE annex.SourceFile ADD CONSTRAINT CK_SourceFile_SourceKey CHECK (SourceKey IN ('annex_b', 'annex_c', 'manual', 'flow_rules', 'icd9_fix'))
 GO
 
 --=====================================================================================================
@@ -367,5 +368,30 @@ CREATE TABLE annex.FlowRule (
   , SourcePage          VARCHAR(50)                     NULL
   , Note                NVARCHAR(1000)                  NULL
   , CONSTRAINT PK_FlowRule              PRIMARY KEY CLUSTERED (ID_RuleVersion, RowNum)
+)
+GO
+
+
+--=====================================================================================================
+--                                            annex B3Icd9Fix
+--=====================================================================================================
+-- Purpose:  data\icd9_b3_fix.csv: the true ICD-9-CM code of every Annex C B3 row whose leading zeros
+--           Excel may have dropped ('741' = 74.1 or 07.41), resolved by tools\make_icd9_fix.py against
+--           the CMS ICD-9-CM v32 descriptions and reviewed. Raw text, exactly as in the file.
+-- History:
+-- 2026-12-18  Jay Jorney Pua          Created the table.
+--=====================================================================================================
+IF OBJECT_ID('annex.B3Icd9Fix') IS NULL
+CREATE TABLE annex.B3Icd9Fix (
+    ID_RuleVersion      INT                             NOT NULL
+  , RowNum              INT                             NOT NULL
+  , Icd9Raw             VARCHAR(50)                     NULL
+  , ProcedureAx         VARCHAR(50)                     NULL
+  , Description         NVARCHAR(4000)                  NULL
+  , Icd9                VARCHAR(50)                     NULL
+  , Method              VARCHAR(50)                     NULL
+  , CmsDescription      NVARCHAR(400)                   NULL
+  , Note                NVARCHAR(1000)                  NULL
+  , CONSTRAINT PK_B3Icd9Fix             PRIMARY KEY CLUSTERED (ID_RuleVersion, RowNum)
 )
 GO

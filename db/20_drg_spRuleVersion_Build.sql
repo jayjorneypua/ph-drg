@@ -6,8 +6,9 @@
 --           Source duplicates keep the first row (lowest RowNum); test.spRuleVersion_Check reports them.
 --           Annex C quirks handled here:
 --             A1  a code can sit in two MDCs (12 male / 13 female), so the key is code + MDC
---             B3  Excel stored some ICD-9 codes as numbers (0040 -> 40): leading zeros restored only
---                 when a known code matches, otherwise kept as written and reported as unresolved
+--             B3  Excel stored some ICD-9 codes as numbers (00.40 -> 40, 74.1 -> 741, 07.41 -> 741):
+--                 the code comes from annex.B3Icd9Fix (data\icd9_b3_fix.csv, resolved by description
+--                 against CMS ICD-9-CM v32 and reviewed); a short code without a fix row is an Error check
 --           Flowchart rules: conditions 'A & B & C' split into rows, each parsed into type, operator,
 --           codes and number. Malformed or unknown ones are kept and reported by the checks.
 -- History:
@@ -15,6 +16,8 @@
 -- 2026-12-17  Jay Jorney Pua          Added drg.FlowRule and drg.FlowRuleCondition.
 -- 2026-12-17  Jay Jorney Pua          Added drg.TraumaSite.
 -- 2026-12-17  Jay Jorney Pua          Added drg.FlowRuleConditionCode and drg.PcclRule for the grouper.
+-- 2026-12-18  Jay Jorney Pua          B3 ICD-9 codes from annex.B3Icd9Fix instead of matching known codes
+--                                     (the match picked 07.41 for 74.1 c-section and 47 more wrong codes).
 --=====================================================================================================
 CREATE OR ALTER PROCEDURE drg.spRuleVersion_Build
     @ID_RuleVersion     INT
@@ -118,28 +121,17 @@ AS BEGIN
             AND Icd10 IS NOT NULL
             AND MedicalAx IS NOT NULL
 
-        -- known ICD-9 codes once, indexed (a CTE here was re-scanned per row)
-        DROP TABLE IF EXISTS #KnownIcd9
-        CREATE TABLE #KnownIcd9 (Icd9 VARCHAR(10) NOT NULL PRIMARY KEY)
-
-        INSERT INTO #KnownIcd9 (Icd9)
-        SELECT Icd9 FROM drg.ProcedurePdc WHERE ID_RuleVersion = @ID_RuleVersion
-        UNION
-        SELECT Icd9 FROM drg.ProcedureMap WHERE ID_RuleVersion = @ID_RuleVersion
-
+        -- B3 codes Excel may have cut ('741' = 74.1 or 07.41): the reviewed code from data\icd9_b3_fix.csv
         ;WITH candidates AS
         (
             SELECT b.Icd9Raw
               , b.ProcedureAx
-              , CASE
-                    WHEN b.Icd9Raw LIKE '%[^0-9]%' OR LEN(b.Icd9Raw) >= 4 THEN b.Icd9Raw
-                    WHEN k4.Icd9 IS NOT NULL THEN k4.Icd9
-                    WHEN k3.Icd9 IS NOT NULL THEN k3.Icd9
-                    ELSE b.Icd9Raw
-                END AS Icd9
+              , COALESCE(fix.Icd9, b.Icd9Raw) AS Icd9
             FROM annex.C_B3 AS b
-            LEFT JOIN #KnownIcd9 AS k4 ON k4.Icd9 = RIGHT('0000' + b.Icd9Raw, 4)
-            LEFT JOIN #KnownIcd9 AS k3 ON k3.Icd9 = RIGHT('000' + b.Icd9Raw, 3)
+            LEFT JOIN annex.B3Icd9Fix AS fix ON fix.ID_RuleVersion = b.ID_RuleVersion
+                AND fix.Icd9Raw = b.Icd9Raw
+                AND fix.ProcedureAx = b.ProcedureAx
+                AND ISNULL(fix.Description, N'') = ISNULL(b.Description, N'')
             WHERE b.ID_RuleVersion = @ID_RuleVersion
                 AND b.Icd9Raw IS NOT NULL
                 AND b.ProcedureAx IS NOT NULL

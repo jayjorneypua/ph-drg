@@ -45,12 +45,17 @@ jobs:
       - name: install packages
         run: pip install -r requirements.txt
 
+      - name: icd9 fix file matches annex c
+        run: |
+          python tools/make_icd9_fix.py
+          git diff --exit-code data/icd9_b3_fix.csv
+
       - name: deploy database
         run: python tools/deploy_db.py
 
       - name: first run loads version 1 with 0 errors
         run: |
-          output=$(python tools/pipeline.py --local)
+          output=$(python tools/pipeline.py --local) || { echo "$output"; exit 1; }
           echo "$output"
           echo "$output" | grep -q "checks: .* 0 errors"
           echo "$output" | grep -q "done: version 1 is active"
