@@ -94,7 +94,7 @@ def main():
             code, method, cms_desc, note = resolve(raw, desc, cms)
             rows[(raw, ax, desc)] = [raw, ax, desc, code, method, cms_desc or "", note or ""]
     with open(OUT, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
+        writer = csv.writer(f, lineterminator="\n")
         writer.writerow(HEADER)
         writer.writerows(sorted(rows.values(), key=lambda r: (r[1], r[0], r[2])))
     counts = {}
